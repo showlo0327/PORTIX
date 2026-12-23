@@ -1,4 +1,4 @@
-# PORTIX
+# <img src="icon/PORTIX-icon-1024.png" alt="PORTIX Icon" width="48" height="48"> PORTIX
 
 **Super powered by 关耳同学 · Professional Network Terminal**
 
