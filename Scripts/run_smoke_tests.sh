@@ -13,8 +13,12 @@ xcrun swiftc \
   -lsqlite3 \
   -module-cache-path "$BUILD_DIR/module-cache" \
   "$ROOT_DIR/PORTIX/Models/DeviceModels.swift" \
+  "$ROOT_DIR/PORTIX/Models/RemoteConnectionModels.swift" \
+  "$ROOT_DIR/PORTIX/Models/TerminalCursor.swift" \
+  "$ROOT_DIR/PORTIX/Models/TerminalInput.swift" \
   "$ROOT_DIR/PORTIX/Models/TransportModels.swift" \
   "$ROOT_DIR/PORTIX/Models/TerminalScrollState.swift" \
+  "$ROOT_DIR/PORTIX/Persistence/LogFolderStore.swift" \
   "$ROOT_DIR/PORTIX/Persistence/Database.swift" \
   "$ROOT_DIR/PORTIX/Sessions/SessionLogger.swift" \
   "$ROOT_DIR/PORTIX/Sessions/TerminalEmulator.swift" \

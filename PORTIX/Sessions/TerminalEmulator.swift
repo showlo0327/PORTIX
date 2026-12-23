@@ -1,19 +1,14 @@
 import AppKit
 import Foundation
 
-enum TerminalDisplayMode: String, CaseIterable, Identifiable {
-    case ascii = "ASCII"
-    case hex = "HEX"
-
-    var id: String { rawValue }
-}
-
 @MainActor
 final class TerminalEmulator: ObservableObject {
     @Published private(set) var display = NSAttributedString(string: "")
-    @Published private(set) var displayMode: TerminalDisplayMode = .ascii
     @Published private(set) var selectedRange = NSRange(location: 0, length: 0)
     @Published private(set) var scrollRevision = 0
+    @Published private(set) var cursorSnapshot = TerminalCursorSnapshot.origin
+    @Published private(set) var applicationCursorKeys = false
+    @Published private(set) var isCursorVisible = true
 
     private let maxLines = 5_000
     private let maxColumns = 240
@@ -24,24 +19,16 @@ final class TerminalEmulator: ObservableObject {
     private var savedCursor = (row: 0, column: 0)
     private var parserState = ParserState.normal
     private var snapshotScheduled = false
-    private var hexBuffer = Data()
-    private let maxHexBytes = 65_536
 
     func feed(_ data: Data) {
-        hexBuffer.append(data)
-        if hexBuffer.count > maxHexBytes {
-            hexBuffer.removeFirst(hexBuffer.count - maxHexBytes)
-        }
-        // Both representations always consume the same raw RFCOMM bytes.
-        // Switching the visible representation never pauses terminal parsing.
         feedASCII(String(decoding: data, as: UTF8.self))
         scheduleSnapshot()
     }
 
-    func setDisplayMode(_ mode: TerminalDisplayMode) {
-        guard displayMode != mode else { return }
-        displayMode = mode
-        rebuildDisplay(force: true)
+    var screenText: String {
+        lines
+            .map { line in String(line.map(\.character)) }
+            .joined(separator: "\n")
     }
 
     func clear() {
@@ -51,7 +38,6 @@ final class TerminalEmulator: ObservableObject {
         parserState = .normal
         currentAttributes = TerminalAttributes()
         savedCursor = (0, 0)
-        hexBuffer.removeAll(keepingCapacity: true)
         selectedRange = NSRange(location: 0, length: 0)
         rebuildDisplay(force: true)
         scrollRevision += 1
@@ -111,7 +97,10 @@ final class TerminalEmulator: ObservableObject {
     }
 
     private func feedASCII(_ text: String) {
-        for character in text {
+        // Swift treats CRLF as one grapheme cluster. Normalize it so CR and LF
+        // are applied as terminal control characters rather than stored as text.
+        let normalized = text.replacingOccurrences(of: "\r\n", with: "\n")
+        for character in normalized {
             switch parserState {
             case .normal:
                 if character == "\u{1B}" {
@@ -153,6 +142,7 @@ final class TerminalEmulator: ObservableObject {
             cursorColumn = max(0, cursorColumn - 1)
         case "\t":
             cursorColumn = min(maxColumns - 1, ((cursorColumn / 8) + 1) * 8)
+            ensureColumns()
         case "\u{0C}":
             clearScreen(mode: 2)
         default:
@@ -176,6 +166,8 @@ final class TerminalEmulator: ObservableObject {
             cursorColumn = savedCursor.column
             parserState = .normal
         case "c":
+            applicationCursorKeys = false
+            isCursorVisible = true
             clear()
             parserState = .normal
         case "D":
@@ -242,7 +234,14 @@ final class TerminalEmulator: ObservableObject {
             cursorColumn = savedCursor.column
         case "h", "l":
             if isPrivate {
-                // Cursor visibility and alternate-screen modes are intentionally non-persistent.
+                let modes = values.compactMap { $0 }
+                let enabled = final == "h"
+                if modes.contains(1) {
+                    applicationCursorKeys = enabled
+                }
+                if modes.contains(25) {
+                    isCursorVisible = enabled
+                }
             }
         default:
             break
@@ -347,7 +346,6 @@ final class TerminalEmulator: ObservableObject {
             lines = [[]]
             cursorRow = 0
             cursorColumn = 0
-            if mode == 3 { hexBuffer.removeAll(keepingCapacity: true) }
         case 0:
             if cursorRow < lines.count {
                 lines[cursorRow] = Array(lines[cursorRow].prefix(cursorColumn))
@@ -394,20 +392,29 @@ final class TerminalEmulator: ObservableObject {
 
     private func rebuildDisplay(force: Bool) {
         snapshotScheduled = false
-        if displayMode == .ascii {
-            display = makeAttributedTranscript()
-        } else {
-            display = NSAttributedString(
-                string: makeHexDump(),
-                attributes: [
-                    .font: TerminalTheme.regularFont,
-                    .foregroundColor: TerminalTheme.foreground
-                ]
-            )
-        }
+        display = makeAttributedTranscript()
         if force {
             selectedRange = NSRange(location: display.length, length: 0)
         }
+        cursorSnapshot = makeCursorSnapshot()
+    }
+
+    private func makeCursorSnapshot() -> TerminalCursorSnapshot {
+        let row = min(max(0, cursorRow), max(0, lines.count - 1))
+        var offset = 0
+        if row > 0 {
+            for index in 0..<row {
+                let text = String(lines[index].map(\.character))
+                offset += text.utf16.count + 1
+            }
+        }
+        let prefixCount = min(max(0, cursorColumn), lines[row].count)
+        let prefix = String(lines[row].prefix(prefixCount).map(\.character))
+        return TerminalCursorSnapshot(
+            lineIndex: row,
+            column: prefixCount,
+            utf16Offset: offset + prefix.utf16.count
+        )
     }
 
     private func makeAttributedTranscript() -> NSAttributedString {
@@ -465,25 +472,6 @@ final class TerminalEmulator: ObservableObject {
         return result
     }
 
-    private func makeHexDump(chunkSize: Int = 16) -> String {
-        guard !hexBuffer.isEmpty else { return "" }
-        let bytes = Array(hexBuffer)
-        var result: [String] = []
-        result.reserveCapacity(bytes.count / chunkSize + 2)
-        var offset = 0
-        while offset < bytes.count {
-            let end = min(offset + chunkSize, bytes.count)
-            let slice = bytes[offset..<end]
-            let hex = slice.map { String(format: "%02X", $0) }.joined(separator: " ")
-            let paddedHex = hex.padding(toLength: chunkSize * 3 - 1, withPad: " ", startingAt: 0)
-            let ascii = slice.map { byte -> String in
-                (0x20...0x7E).contains(byte) ? String(UnicodeScalar(byte)) : "."
-            }.joined()
-            result.append(String(format: "%08X  ", offset) + paddedHex + "  |\(ascii)|")
-            offset = end
-        }
-        return result.joined(separator: "\n")
-    }
 }
 
 private enum ParserState {

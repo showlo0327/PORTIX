@@ -21,7 +21,6 @@ enum BCMetrics {
     static let controlHeight: CGFloat = 28
     static let tabBar: CGFloat = 32
     static let contextBar: CGFloat = 34
-    static let composer: CGFloat = 42
     static let deviceRow: CGFloat = 44
     static let peerRow: CGFloat = 40
     static let sectionHeader: CGFloat = 24
@@ -31,10 +30,6 @@ enum BCMetrics {
     static let inspectorMin: CGFloat = 300
     static let inspectorIdeal: CGFloat = 320
     static let inspectorMax: CGFloat = 360
-    static let floatingCommandMaxWidth: CGFloat = 560
-    static let floatingCommandInset: CGFloat = 18
-    static let floatingCommandHeight: CGFloat = 44
-    static let terminalBottomReserve: CGFloat = 74
 }
 
 enum BCFont {
@@ -126,6 +121,69 @@ struct BCIconButton: View {
         .onHover { isHovered = $0 }
         .help(help)
         .accessibilityLabel(help)
+    }
+}
+
+struct BCToolbarTextLabel: View {
+    let systemImage: String
+    let title: String
+    var isActive: Bool = false
+    var isEnabled: Bool = true
+    var statusColor: Color?
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: systemImage)
+                .font(.system(size: 12, weight: .medium))
+                .symbolRenderingMode(.monochrome)
+            Text(title)
+                .font(BCFont.status)
+                .lineLimit(1)
+            if let statusColor {
+                Circle()
+                    .fill(statusColor)
+                    .frame(width: 6, height: 6)
+            }
+        }
+        .foregroundStyle(
+            isActive
+                ? Color.accentColor
+                : (isEnabled ? BCColor.primaryText : BCColor.tertiaryText)
+        )
+        .padding(.horizontal, 8)
+        .frame(height: 26)
+        .contentShape(Rectangle())
+    }
+}
+
+struct BCTextButton: View {
+    let systemImage: String
+    let title: String
+    let help: String
+    var isActive: Bool = false
+    var isDisabled: Bool = false
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            BCToolbarTextLabel(
+                systemImage: systemImage,
+                title: title,
+                isActive: isActive,
+                isEnabled: !isDisabled
+            )
+            .background(
+                isHovered && !isDisabled ? BCColor.subtleHover : Color.clear,
+                in: RoundedRectangle(cornerRadius: BCRadius.control)
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(isDisabled)
+        .onHover { isHovered = $0 }
+        .help(help)
+        .accessibilityLabel(title)
     }
 }
 

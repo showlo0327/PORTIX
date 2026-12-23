@@ -75,13 +75,23 @@ final class TerminalSession: ObservableObject, Identifiable {
             return
         }
         let data = Data((command + "\r\n").utf8)
-        if sendRaw(data) {
+        if sendTerminalInput(data) {
             inputText = ""
         }
     }
 
     @discardableResult
     func sendRaw(_ data: Data) -> Bool {
+        enqueueTX(data)
+    }
+
+    @discardableResult
+    func sendTerminalInput(_ data: Data) -> Bool {
+        guard !data.isEmpty else { return true }
+        return enqueueTX(data)
+    }
+
+    private func enqueueTX(_ data: Data) -> Bool {
         guard connectionState.isConnected else {
             lastError = "RFCOMM 通道尚未打开，无法发送数据。"
             return false
@@ -90,12 +100,13 @@ final class TerminalSession: ObservableObject, Identifiable {
             lastError = "RFCOMM 写入请求失败。"
             return false
         }
+        logger.recordInput(data)
         lastError = nil
         return true
     }
 
     func sendControl(_ byte: UInt8) {
-        _ = sendRaw(Data([byte]))
+        _ = sendTerminalInput(Data([byte]))
     }
 
     func clearTerminal() {
@@ -141,13 +152,12 @@ final class TerminalSession: ObservableObject, Identifiable {
 
         case .received(let data, let timestamp):
             guard !data.isEmpty else { return }
-            logger.append(direction: .rx, data: data, timestamp: timestamp)
             rxBytes += data.count
+            logger.recordOutput(data, timestamp: timestamp)
             terminal.feed(data)
 
-        case .sent(let data, let timestamp):
+        case .sent(let data, _):
             guard !data.isEmpty else { return }
-            logger.append(direction: .tx, data: data, timestamp: timestamp)
             txBytes += data.count
         }
     }

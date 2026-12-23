@@ -9,16 +9,18 @@ final class AppModel: ObservableObject {
     @Published var activeTabID: UUID?
     @Published var selectedDeviceAddress: String?
     @Published var errorMessage: String?
-    @Published var isLogInspectorPresented = false
+    @Published var isLogSettingsPresented = false
     @Published var isLogHistoryPresented = false
+    @Published var isRemoteConnectionPresented = false
+    @Published var sessionPendingClose: TerminalSession?
     @Published var terminalFindRequestID = 0
     @Published var logFolderURL: URL
-    @Published var logFormat: LogFormat = .txt
     @Published private(set) var logHistory: [LogHistoryEntry] = []
 
     let browser: BluetoothBrowser
     let database: Database
     let defaultLogFolderURL: URL
+    private let logFolderStore = LogFolderStore()
 
     var activeSession: TerminalSession? {
         guard let activeTabID else { return nil }
@@ -39,15 +41,19 @@ final class AppModel: ObservableObject {
         ).first ?? fileManager.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support", isDirectory: true)
         let appFolder = support.appendingPathComponent("PORTIX", isDirectory: true)
-        let logsFolder = appFolder.appendingPathComponent("Logs", isDirectory: true)
+        let downloadsFolder = fileManager.urls(
+            for: .downloadsDirectory,
+            in: .userDomainMask
+        ).first ?? fileManager.homeDirectoryForCurrentUser
+            .appendingPathComponent("Downloads", isDirectory: true)
+        try? fileManager.createDirectory(at: downloadsFolder, withIntermediateDirectories: true)
         do {
-            try fileManager.createDirectory(at: logsFolder, withIntermediateDirectories: true)
             database = try Database(fileURL: appFolder.appendingPathComponent("portix.sqlite3"))
         } catch {
             fatalError("PORTIX 无法初始化本地数据库：\(error.localizedDescription)")
         }
-        defaultLogFolderURL = logsFolder
-        logFolderURL = logsFolder
+        defaultLogFolderURL = downloadsFolder
+        logFolderURL = logFolderStore.load(defaultURL: downloadsFolder)
         browser = BluetoothBrowser()
 
         groups = (try? database.loadGroups()) ?? []
@@ -85,29 +91,42 @@ final class AppModel: ObservableObject {
         return session
     }
 
-    func newTab() {
-        let session = makeSession(title: "终端 \(tabs.count + 1)")
-        tabs.append(session)
-        activeTabID = session.id
-    }
-
     func closeTab(_ session: TerminalSession) {
         session.disconnect()
         if session.logger.isLogging {
             session.logger.stop()
         }
         guard let index = tabs.firstIndex(where: { $0.id == session.id }) else { return }
+        let wasActive = activeTabID == session.id
         tabs.remove(at: index)
         if tabs.isEmpty {
-            let replacement = makeSession(title: "新终端")
-            tabs = [replacement]
-            activeTabID = replacement.id
-        } else if activeTabID == session.id {
+            activeTabID = nil
+        } else if wasActive {
             activeTabID = tabs[min(index, tabs.count - 1)].id
         }
     }
 
+    func requestCloseTab(_ session: TerminalSession) {
+        guard tabs.contains(where: { $0.id == session.id }) else { return }
+        if session.connectionState.isConnected {
+            sessionPendingClose = session
+        } else {
+            closeTab(session)
+        }
+    }
+
+    func cancelClosePendingTab() {
+        sessionPendingClose = nil
+    }
+
+    func confirmClosePendingTab() {
+        guard let session = sessionPendingClose else { return }
+        sessionPendingClose = nil
+        closeTab(session)
+    }
+
     func selectTab(_ session: TerminalSession) {
+        guard tabs.contains(where: { $0.id == session.id }) else { return }
         activeTabID = session.id
         if let address = session.deviceAddress {
             selectedDeviceAddress = address
@@ -131,20 +150,53 @@ final class AppModel: ObservableObject {
     }
 
     func connectSelected() {
-        guard let peer = selectedPeer(), activeSession != nil else {
+        guard let peer = selectedPeer() else {
             errorMessage = "请先在左侧选择一个蓝牙设备。"
             return
         }
         connect(peer: peer)
     }
 
+    func connectBluetoothAdapter() {
+        browser.presentSystemDeviceSelector()
+        guard let address = browser.lastSystemSelectedAddress,
+              let peer = browser.peers.first(where: { $0.address == address }) else {
+            return
+        }
+        if devices.first(where: { $0.address == peer.address }) == nil {
+            _ = remember(peer: peer)
+        }
+        if let index = devices.firstIndex(where: { $0.address == peer.address }),
+           !devices[index].isFavorite {
+            do {
+                try database.setFavorite(address: peer.address, isFavorite: true)
+                devices = try database.loadDevices()
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+        connect(peer: peer)
+    }
+
     func connect(peer: BluetoothPeer) {
-        guard let session = activeSession else { return }
+        let session = sessionForConnection()
         if devices.first(where: { $0.address == peer.address }) == nil {
             remember(peer: peer)
         }
         selectedDeviceAddress = peer.address
         session.connect(to: peer)
+    }
+
+    private func sessionForConnection() -> TerminalSession {
+        if let activeSession,
+           !activeSession.connectionState.isConnected,
+           !activeSession.connectionState.isBusy {
+            return activeSession
+        }
+        let session = makeSession(title: "新终端")
+        tabs.append(session)
+        activeTabID = session.id
+        return session
     }
 
     func reconnectActive() {
@@ -303,17 +355,29 @@ final class AppModel: ObservableObject {
         devices.filter(\.isFavorite)
     }
 
-    func chooseLogFolder() {
+    func pickLogFolder(startingAt currentFolder: URL) -> URL? {
         let panel = NSOpenPanel()
         panel.title = "选择日志保存文件夹"
         panel.prompt = "选择"
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
-        panel.directoryURL = logFolderURL
-        if panel.runModal() == .OK, let url = panel.url {
-            logFolderURL = url
+        panel.directoryURL = currentFolder
+        return panel.runModal() == .OK ? panel.url : nil
+    }
+
+    func applyLogFolder(_ url: URL) throws {
+        let normalized = url.standardizedFileURL
+        if normalized == defaultLogFolderURL.standardizedFileURL {
+            resetLogFolderToDefault()
+            return
         }
+        try FileManager.default.createDirectory(
+            at: normalized,
+            withIntermediateDirectories: true
+        )
+        logFolderStore.save(normalized)
+        logFolderURL = normalized
     }
 
     func resetLogFolderToDefault() {
@@ -321,6 +385,7 @@ final class AppModel: ObservableObject {
             at: defaultLogFolderURL,
             withIntermediateDirectories: true
         )
+        logFolderStore.clear()
         logFolderURL = defaultLogFolderURL
     }
 
@@ -333,8 +398,7 @@ final class AppModel: ObservableObject {
             _ = session.logger.start(
                 deviceName: identity.name,
                 deviceAddress: identity.address,
-                folder: logFolderURL,
-                format: logFormat
+                folder: logFolderURL
             )
         }
     }

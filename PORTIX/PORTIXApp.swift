@@ -42,14 +42,10 @@ struct PORTIXApp: App {
                         .applicationName: "PORTIX",
                         .applicationVersion: Bundle.main.object(
                             forInfoDictionaryKey: "CFBundleShortVersionString"
-                        ) as? String ?? "1.2.1",
+                        ) as? String ?? "1.3.0",
                         .credits: credits
                     ])
                 }
-            }
-            CommandGroup(replacing: .newItem) {
-                Button("新建终端标签页") { model.newTab() }
-                    .keyboardShortcut("t", modifiers: .command)
             }
             CommandMenu("连接") {
                 Button("连接所选设备") { model.connectSelected() }
@@ -58,13 +54,6 @@ struct PORTIXApp: App {
                     .keyboardShortcut(".", modifiers: [.command, .shift])
                 Button("重新连接") { model.reconnectActive() }
                     .keyboardShortcut("r", modifiers: [.command, .shift])
-                Divider()
-                Button(model.browser.isScanning ? "停止扫描" : "搜索蓝牙设备") {
-                    model.browser.toggleScan()
-                }
-                Button("系统蓝牙选择器…") {
-                    model.browser.presentSystemDeviceSelector()
-                }
             }
             CommandMenu("终端") {
                 Button("查找…") {
@@ -77,8 +66,8 @@ struct PORTIXApp: App {
                     .keyboardShortcut("c", modifiers: [.command, .shift])
                 Button("开始 / 停止日志") { model.toggleLoggingForActiveSession() }
                     .keyboardShortcut("l", modifiers: [.command])
-                Button("日志设置…") {
-                    model.isLogInspectorPresented.toggle()
+                Button("会话日志设置…") {
+                    model.isLogSettingsPresented = true
                 }
                 .keyboardShortcut("l", modifiers: [.command, .option])
                 Button("历史日志…") {

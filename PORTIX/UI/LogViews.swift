@@ -1,92 +1,65 @@
 import AppKit
 import SwiftUI
 
-struct LogCenterView: View {
+struct LogSettingsView: View {
     @EnvironmentObject private var model: AppModel
-    @ObservedObject var session: TerminalSession
-    @ObservedObject var logger: SessionLogger
-
-    init(session: TerminalSession) {
-        self.session = session
-        self.logger = session.logger
-    }
+    @Environment(\.dismiss) private var dismiss
+    @State private var selectedFolderURL: URL?
+    @State private var saveError: String?
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            Divider()
-            ScrollView {
-                VStack(alignment: .leading, spacing: BCSpace.x4) {
-                    deviceSection
-                    formatSection
-                    pathSection
-                    if logger.currentFileURL != nil {
-                        currentFileSection
-                    }
-                    if let lastError = logger.lastError {
-                        Label(lastError, systemImage: "exclamationmark.triangle.fill")
-                            .font(BCFont.status)
-                            .foregroundStyle(.red)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .padding(BCSpace.x4)
-            }
-            Divider()
-            actionBar
-        }
-    }
-
-    private var header: some View {
-        VStack(alignment: .leading, spacing: BCSpace.x2) {
-            HStack(spacing: BCSpace.x2) {
-                Label("会话日志", systemImage: "record.circle")
+        VStack(alignment: .leading, spacing: BCSpace.x4) {
+            VStack(alignment: .leading, spacing: BCSpace.x1) {
+                Label("会话日志设置", systemImage: "record.circle")
                     .font(BCFont.primaryMedium)
+                Text("设置会话日志的保存位置")
+                    .font(BCFont.caption)
+                    .foregroundStyle(BCColor.secondaryText)
+            }
+
+            Divider()
+
+            pathSection
+
+            Text("默认文件名：设备名称_年月日_时分秒.log")
+                .font(BCFont.caption)
+                .foregroundStyle(BCColor.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if let saveError {
+                Label(saveError, systemImage: "exclamationmark.triangle.fill")
+                    .font(BCFont.status)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 0)
+
+            HStack {
                 Spacer()
-                statusBadge
-            }
-            Text("在 RFCOMM 原始数据层记录 RX/TX，不依赖终端渲染。")
-                .font(BCFont.caption)
-                .foregroundStyle(BCColor.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(BCSpace.x4)
-    }
-
-    private var deviceSection: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            sectionTitle("设备")
-            let identity = session.currentLogIdentity()
-            Text(identity.name)
-                .font(BCFont.primaryMedium)
-            Text(identity.address)
-                .font(BCFont.monospacedMetadata)
-                .foregroundStyle(BCColor.secondaryText)
-        }
-    }
-
-    private var formatSection: some View {
-        VStack(alignment: .leading, spacing: BCSpace.x2) {
-            sectionTitle("格式")
-            Picker("格式", selection: $model.logFormat) {
-                ForEach(LogFormat.allCases) { format in
-                    Text(format.rawValue).tag(format)
+                Button("取消") {
+                    dismiss()
                 }
+                .keyboardShortcut(.cancelAction)
+
+                Button("确定") {
+                    save()
+                }
+                .keyboardShortcut(.defaultAction)
+                .buttonStyle(.borderedProminent)
             }
-            .labelsHidden()
-            .pickerStyle(.segmented)
-            .disabled(logger.isLogging)
-            Text(model.logFormat.explanation)
-                .font(BCFont.caption)
-                .foregroundStyle(BCColor.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(BCSpace.x6)
+        .frame(width: 520, alignment: .topLeading)
+        .onAppear {
+            selectedFolderURL = model.logFolderURL
         }
     }
 
     private var pathSection: some View {
         VStack(alignment: .leading, spacing: BCSpace.x2) {
             sectionTitle("保存位置")
-            Text(model.logFolderURL.path)
+            Text(currentFolderURL.path)
                 .font(BCFont.monospacedMetadata)
                 .foregroundStyle(BCColor.secondaryText)
                 .textSelection(.enabled)
@@ -94,89 +67,31 @@ struct LogCenterView: View {
                 .truncationMode(.middle)
             HStack(spacing: BCSpace.x2) {
                 Button("选择文件夹…") {
-                    model.chooseLogFolder()
+                    if let selected = model.pickLogFolder(startingAt: currentFolderURL) {
+                        selectedFolderURL = selected
+                        saveError = nil
+                    }
                 }
-                .disabled(logger.isLogging)
                 Button("恢复默认") {
-                    model.resetLogFolderToDefault()
+                    selectedFolderURL = model.defaultLogFolderURL
+                    saveError = nil
                 }
-                .disabled(logger.isLogging)
             }
             .controlSize(.small)
         }
     }
 
-    private var currentFileSection: some View {
-        VStack(alignment: .leading, spacing: BCSpace.x2) {
-            sectionTitle("当前文件")
-            if let currentFileURL = logger.currentFileURL {
-                Text(currentFileURL.lastPathComponent)
-                    .font(BCFont.primaryMedium)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Text(currentFileURL.path)
-                    .font(BCFont.monospacedMetadata)
-                    .foregroundStyle(BCColor.secondaryText)
-                    .textSelection(.enabled)
-                    .lineLimit(3)
-                    .truncationMode(.middle)
-                HStack {
-                    Text("\(logger.writtenBytes) B · \(logger.recordCount) 条")
-                        .font(BCFont.monospacedCounter)
-                        .foregroundStyle(BCColor.secondaryText)
-                    Spacer()
-                    Button("在 Finder 中显示") {
-                        NSWorkspace.shared.activateFileViewerSelecting([currentFileURL])
-                    }
-                    .controlSize(.small)
-                }
-            }
-        }
-        .padding(BCSpace.x3)
-        .background(BCColor.control, in: RoundedRectangle(cornerRadius: BCRadius.panel))
-        .overlay {
-            RoundedRectangle(cornerRadius: BCRadius.panel)
-                .strokeBorder(BCColor.separator.opacity(0.55), lineWidth: 0.5)
-        }
+    private var currentFolderURL: URL {
+        selectedFolderURL ?? model.logFolderURL
     }
 
-    private var actionBar: some View {
-        HStack(spacing: BCSpace.x2) {
-            if logger.isLogging {
-                Button {
-                    logger.togglePause()
-                } label: {
-                    Label(
-                        logger.isPaused ? "继续记录" : "暂停记录",
-                        systemImage: logger.isPaused ? "play.fill" : "pause.fill"
-                    )
-                }
-                .controlSize(.small)
-            }
-            Spacer()
-            Button(logger.isLogging ? "停止日志" : "开始日志") {
-                model.toggleLoggingForActiveSession()
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(logger.isLogging ? .red : .accentColor)
-            .controlSize(.regular)
+    private func save() {
+        do {
+            try model.applyLogFolder(currentFolderURL)
+            dismiss()
+        } catch {
+            saveError = "无法保存日志位置：\(error.localizedDescription)"
         }
-        .padding(.horizontal, BCSpace.x4)
-        .padding(.vertical, BCSpace.x3)
-    }
-
-    private var statusBadge: some View {
-        HStack(spacing: 5) {
-            Circle()
-                .fill(logger.isLogging ? (logger.isPaused ? Color.orange : Color.red) : BCColor.secondaryText)
-                .frame(width: 6, height: 6)
-            Text(logger.isLogging ? (logger.isPaused ? "已暂停" : "记录中") : "未记录")
-                .font(BCFont.caption)
-                .foregroundStyle(BCColor.secondaryText)
-        }
-        .padding(.horizontal, 8)
-        .frame(height: 22)
-        .background(BCColor.control, in: Capsule())
     }
 
     private func sectionTitle(_ title: String) -> some View {

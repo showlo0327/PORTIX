@@ -12,8 +12,11 @@ struct PORTIXSmokeTests {
         defer { try? FileManager.default.removeItem(at: root) }
 
         try testDatabase(root: root)
+        try testLogFolderStore(root: root)
         try await testLogger(root: root)
         await testTerminal()
+        testRemoteConnectionDraft()
+        testTerminalInput()
         testTerminalTheme()
         await testScrollCoordinator()
         print("PORTIX smoke tests passed.")
@@ -60,6 +63,36 @@ struct PORTIXSmokeTests {
         precondition(history.first?.deviceAddress == device.address)
     }
 
+    private static func testLogFolderStore(root: URL) throws {
+        let suiteName = "PORTIXSmoke.LogFolderStore.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let defaultFolder = root.appendingPathComponent("Downloads", isDirectory: true)
+        let customFolder = root.appendingPathComponent("CustomLogs", isDirectory: true)
+        try FileManager.default.createDirectory(at: defaultFolder, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: customFolder, withIntermediateDirectories: true)
+
+        let store = LogFolderStore(defaults: defaults)
+        precondition(
+            store.load(defaultURL: defaultFolder).standardizedFileURL.path
+                == defaultFolder.standardizedFileURL.path
+        )
+
+        store.save(customFolder)
+        let restored = store.load(defaultURL: defaultFolder)
+        precondition(
+            restored.resolvingSymlinksInPath().path
+                == customFolder.resolvingSymlinksInPath().path
+        )
+
+        store.clear()
+        precondition(
+            store.load(defaultURL: defaultFolder).standardizedFileURL.path
+                == defaultFolder.standardizedFileURL.path
+        )
+    }
+
     @MainActor
     private static func testLogger(root: URL) async throws {
         let logs = root.appendingPathComponent("Logs", isDirectory: true)
@@ -68,21 +101,80 @@ struct PORTIXSmokeTests {
         let fileURL = try XCTUnwrap(logger.start(
             deviceName: "WF610Pro",
             deviceAddress: "AA:BB:CC:DD:EE:FF",
-            folder: logs,
-            format: .txt
+            folder: logs
         ))
-        logger.append(direction: .rx, data: Data([0x03, 0x4F, 0x4B, 0x0D, 0x0A]))
-        logger.append(direction: .tx, data: Data("show version\r\n".utf8))
-        try await Task.sleep(for: .milliseconds(120))
-        logger.stop()
-        try await Task.sleep(for: .milliseconds(120))
+        precondition(fileURL.pathExtension == "log")
+        let generatedName = fileURL.deletingPathExtension().lastPathComponent
+        precondition(generatedName.hasPrefix("WF610Pro_"))
+        let generatedTimestamp = String(generatedName.dropFirst("WF610Pro_".count))
+        let timestampCharacters = Array(generatedTimestamp)
+        precondition(timestampCharacters.count == 15)
+        precondition(timestampCharacters[8] == "_")
+        let initialContent = try readLog(fileURL)
+        precondition(initialContent.isEmpty)
 
-        let content = try String(contentsOf: fileURL, encoding: .utf8)
-        precondition(content.contains("Transport: Bluetooth Classic SPP / RFCOMM"))
-        precondition(content.contains("RX 5B"))
-        precondition(content.contains("\\x03OK\\r\\n"))
-        precondition(content.contains("TX 14B"))
-        precondition(content.contains("show version\\r\\n"))
+        logger.recordOutput(
+            Data("\u{1B}[32m[Server-Switch]\u{1B}[0m".utf8),
+            timestamp: Date()
+        )
+        try await waitForLog(fileURL, toEqual: "[Server-Switch]")
+
+        logger.recordInput(Data("display vers".utf8), timestamp: Date())
+        logger.recordOutput(Data("display vers".utf8), timestamp: Date())
+        logger.recordInput(Data([0x7F]), timestamp: Date())
+        logger.recordOutput(Data("\u{08} \u{08}sion".utf8), timestamp: Date())
+        let editedCommand = "[Server-Switch]display version"
+        try await waitForLog(fileURL, toEqual: editedCommand)
+
+        logger.recordInput(Data("\r\n".utf8), timestamp: Date())
+        logger.recordOutput(Data("\r\n".utf8), timestamp: Date())
+        let pagerSpaces = String(repeating: " ", count: 42)
+        logger.recordOutput(Data(
+            (
+                "vlan 23\r\n" +
+                " description XSKY\r\n" +
+                " ---- More ----\u{1B}[42D" +
+                pagerSpaces +
+                "\u{1B}[42Dname MZ\r\n"
+            ).utf8
+        ), timestamp: Date())
+        let afterPager = editedCommand + "\n" +
+            "vlan 23\n" +
+            " description XSKY\n" +
+            "name MZ\n"
+        try await waitForLog(fileURL, toEqual: afterPager)
+
+        logger.recordInput(Data("Secret123\r\n".utf8), timestamp: Date())
+        logger.recordOutput(Data("Secret123\r\n".utf8), timestamp: Date())
+        logger.recordOutput(Data("Login successful\r\n".utf8), timestamp: Date())
+        let beforePause = afterPager + "Secret123\nLogin successful\n"
+        try await waitForLog(fileURL, toEqual: beforePause)
+
+        logger.pause()
+        logger.recordInput(Data("ignored\r\n".utf8), timestamp: Date())
+        logger.recordOutput(Data("ignored\r\n".utf8), timestamp: Date())
+        try await Task.sleep(for: .milliseconds(100))
+        let pausedContent = try readLog(fileURL)
+        precondition(pausedContent == beforePause)
+
+        logger.resume()
+        logger.recordOutput(Data("after-pause\r\n".utf8), timestamp: Date())
+        let expected = beforePause + "after-pause\n"
+        try await waitForLog(fileURL, toEqual: expected)
+        logger.stop()
+        try await Task.sleep(for: .milliseconds(80))
+
+        let content = try readLog(fileURL)
+        precondition(content == expected)
+        precondition(!content.contains("HEX"))
+        precondition(!content.contains("TX"))
+        precondition(!content.contains("RX"))
+        precondition(!content.contains("PORTIX Session Log"))
+        precondition(!content.contains("\\r\\n"))
+        precondition(!content.contains("\u{1B}"))
+        precondition(!content.contains("<interactive input redacted>"))
+        precondition(!content.contains("Transport:"))
+        precondition(logger.recordCount >= 8)
         precondition(logger.lastError == nil)
     }
 
@@ -93,14 +185,28 @@ struct PORTIXSmokeTests {
         try? await Task.sleep(for: .milliseconds(80))
         precondition(terminal.display.string.contains("ERR"))
         precondition(terminal.display.string.contains("OK"))
+        precondition(terminal.cursorSnapshot == TerminalCursorSnapshot(
+            lineIndex: 1,
+            column: 2,
+            utf16Offset: 6
+        ))
 
-        terminal.setDisplayMode(.hex)
-        precondition(terminal.display.string.contains("45 52 52"))
         terminal.feed(Data("HEX-BYTES".utf8))
         try? await Task.sleep(for: .milliseconds(80))
-        precondition(terminal.display.string.contains("48 45 58 2D 42 59 54 45 53"))
-        terminal.setDisplayMode(.ascii)
-        precondition(terminal.display.string.contains("HEX-BYTES"))
+        precondition(terminal.display.string == "ERR\nOKHEX-BYTES")
+        precondition(!terminal.display.string.contains("48 45 58 2D 42 59 54 45 53"))
+        precondition(terminal.cursorSnapshot.lineIndex == 1)
+        precondition(terminal.cursorSnapshot.column == 11)
+        precondition(terminal.cursorSnapshot.utf16Offset == 15)
+
+        terminal.feed(Data("\u{1B}[?1h\u{1B}[?25l".utf8))
+        try? await Task.sleep(for: .milliseconds(80))
+        precondition(terminal.applicationCursorKeys)
+        precondition(!terminal.isCursorVisible)
+        terminal.feed(Data("\u{1B}[?1l\u{1B}[?25h".utf8))
+        try? await Task.sleep(for: .milliseconds(80))
+        precondition(!terminal.applicationCursorKeys)
+        precondition(terminal.isCursorVisible)
 
         let found = terminal.findNext(query: "ERR")
         precondition(found)
@@ -108,7 +214,84 @@ struct PORTIXSmokeTests {
 
         terminal.clear()
         precondition(terminal.display.length == 0)
+        precondition(terminal.cursorSnapshot.utf16Offset == 0)
         precondition(terminal.findNext(query: "ERR") == false)
+
+        let editor = TerminalEmulator()
+        editor.feed(Data("abc\rXY\u{08}Z".utf8))
+        try? await Task.sleep(for: .milliseconds(80))
+        precondition(editor.display.string == "XZc")
+        precondition(editor.cursorSnapshot.column == 2)
+        precondition(editor.cursorSnapshot.utf16Offset == 2)
+    }
+
+    private static func testTerminalInput() {
+        let configuration = TerminalInputConfiguration.console
+        precondition(
+            TerminalInputEncoder.bytes(for: .returnKey, configuration: configuration)
+                == Data([0x0D, 0x0A])
+        )
+        precondition(TerminalInputEncoder.bytes(for: .tab) == Data([0x09]))
+        precondition(
+            TerminalInputEncoder.bytes(for: .backspace, configuration: configuration)
+                == Data([0x7F])
+        )
+        precondition(TerminalInputEncoder.bytes(for: .escape) == Data([0x1B]))
+        precondition(TerminalInputEncoder.controlByte(for: "c") == 0x03)
+        precondition(TerminalInputEncoder.controlByte(for: "D") == 0x04)
+        precondition(TerminalInputEncoder.controlByte(for: "z") == 0x1A)
+        precondition(
+            TerminalInputEncoder.bytes(for: .arrow(.up)) == Data([0x1B, 0x5B, 0x41])
+        )
+        precondition(
+            TerminalInputEncoder.bytes(for: .arrow(.down)) == Data([0x1B, 0x5B, 0x42])
+        )
+        precondition(
+            TerminalInputEncoder.bytes(for: .arrow(.right)) == Data([0x1B, 0x5B, 0x43])
+        )
+        precondition(
+            TerminalInputEncoder.bytes(for: .arrow(.left)) == Data([0x1B, 0x5B, 0x44])
+        )
+        precondition(
+            TerminalInputEncoder.bytes(
+                for: .arrow(.up),
+                applicationCursorKeys: true
+            ) == Data([0x1B, 0x4F, 0x41])
+        )
+        precondition(
+            TerminalInputEncoder.pastedBytes(from: "one\r\ntwo\rthree\n", configuration: configuration)
+                == Data("one\r\ntwo\r\nthree\r\n".utf8)
+        )
+    }
+
+    private static func testRemoteConnectionDraft() {
+        var draft = RemoteConnectionDraft()
+        precondition(draft.selectedProtocol == .ssh)
+        precondition(draft.portText == "22")
+        precondition(draft.parsedPort == 22)
+        precondition(!draft.canConnect, "空主机地址不能连接")
+
+        draft.portText = "2222"
+        draft.selectProtocol(.telnet)
+        precondition(draft.portText == "23")
+        precondition(draft.parsedPort == 23)
+
+        draft.portText = "2323"
+        draft.selectProtocol(.telnet)
+        precondition(draft.portText == "2323", "重复选择同一协议不应覆盖手动端口")
+
+        draft.selectProtocol(.ssh)
+        precondition(draft.portText == "22")
+
+        draft.portText = "0"
+        precondition(!draft.isPortValid)
+        draft.portText = "65536"
+        precondition(!draft.isPortValid)
+        draft.portText = "65535"
+        precondition(draft.isPortValid)
+        draft.host = "  switch.example.com  "
+        precondition(draft.trimmedHost == "switch.example.com")
+        precondition(draft.canConnect)
     }
 
     @MainActor
@@ -144,7 +327,8 @@ struct PORTIXSmokeTests {
         scrollView.hasVerticalScroller = true
         scrollView.contentView.postsBoundsChangedNotifications = true
 
-        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 420, height: 220))
+        let textView = TerminalCanvasTextView()
+        textView.frame = NSRect(x: 0, y: 0, width: 420, height: 220)
         textView.isEditable = false
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = true
@@ -207,6 +391,27 @@ struct PORTIXSmokeTests {
 
     private enum SmokeError: Error {
         case missing(String)
+    }
+
+    private static func readLog(_ url: URL) throws -> String {
+        try String(contentsOf: url, encoding: .utf8)
+    }
+
+    private static func waitForLog(
+        _ url: URL,
+        toEqual expected: String
+    ) async throws {
+        for _ in 0..<30 {
+            if try readLog(url) == expected {
+                return
+            }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        let actual = try readLog(url)
+        precondition(
+            actual == expected,
+            "日志内容不匹配\nexpected: \(expected.debugDescription)\nactual: \(actual.debugDescription)"
+        )
     }
 
     private static func XCTUnwrap<T>(_ value: T?) throws -> T {

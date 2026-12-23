@@ -8,6 +8,7 @@ final class BluetoothBrowser: NSObject, ObservableObject {
     @Published private(set) var isScanning = false
     @Published private(set) var pairingRequest: PairingRequest?
     @Published private(set) var pairingStatus: String?
+    @Published private(set) var lastSystemSelectedAddress: String?
     @Published var errorMessage: String?
 
     private var inquiry: IOBluetoothDeviceInquiry?
@@ -68,13 +69,14 @@ final class BluetoothBrowser: NSObject, ObservableObject {
     func presentSystemDeviceSelector() {
         stopScan()
         errorMessage = nil
+        lastSystemSelectedAddress = nil
         guard let controller = IOBluetoothDeviceSelectorController.deviceSelector() else {
-            errorMessage = "无法创建系统蓝牙设备选择器。"
+            errorMessage = "无法打开蓝牙适配器选择器。"
             return
         }
-        controller.setTitle("选择 Bluetooth SPP 设备")
+        controller.setTitle("连接蓝牙适配器")
         controller.setDescriptionText("请选择蓝牙串口适配器。系统会验证设备是否提供 SPP 服务。")
-        controller.setPrompt("选择设备")
+        controller.setPrompt("连接适配器")
         if let sppUUID = IOBluetoothSDPUUID.uuid16(0x1101) {
             controller.addAllowedUUID(sppUUID)
         }
@@ -89,6 +91,8 @@ final class BluetoothBrowser: NSObject, ObservableObject {
         let selected = (controller.getResults() as? [IOBluetoothDevice]) ?? []
         for device in selected {
             merge(device, paired: device.isPaired(), fromSelector: true)
+            lastSystemSelectedAddress = BluetoothAddress.normalize(device.addressString)
+                ?? device.addressString.uppercased()
         }
     }
 

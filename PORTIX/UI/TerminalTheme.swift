@@ -23,6 +23,24 @@ enum TerminalTheme {
         lightHighContrast: 0xA4A4AC,
         darkHighContrast: 0x737985
     )
+    static let cursorFocused = dynamic(
+        light: 0x0A66D8,
+        dark: 0x58A6FF,
+        lightHighContrast: 0x0645A5,
+        darkHighContrast: 0xA5D6FF
+    )
+    static let cursorText = dynamic(
+        light: 0xFFFFFF,
+        dark: 0x0C0F14,
+        lightHighContrast: 0xFFFFFF,
+        darkHighContrast: 0x07090D
+    )
+    static let cursorInactive = dynamic(
+        light: 0x9AA1AB,
+        dark: 0x68717D,
+        lightHighContrast: 0x6B7280,
+        darkHighContrast: 0x8A94A1
+    )
     static let foreground = dynamic(light: 0x202327, dark: 0xE6E8EB, lightHighContrast: 0x111315, darkHighContrast: 0xFFFFFF)
     static let muted = dynamic(light: 0x6B7280, dark: 0x8B949E, lightHighContrast: 0x4B5563, darkHighContrast: 0xAEB7C0)
 

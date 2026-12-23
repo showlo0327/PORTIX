@@ -1,8 +1,8 @@
-# PORTIX 1.2.1
+# PORTIX 1.3.0
 
 **Professional Network Terminal**
 
-PORTIX 是一个原生 macOS Bluetooth Classic SPP / RFCOMM Console 调试工具，第一目标设备是 **WF610Pro 蓝牙 RS232 适配器**。它不依赖 `/dev/cu.*` 虚拟串口，也不实现 BLE、GATT、USB 串口或 SSH。
+PORTIX 是一个原生 macOS Bluetooth Classic SPP / RFCOMM Console 调试工具，第一目标设备是 **WF610Pro 蓝牙 RS232 适配器**。它不依赖 `/dev/cu.*` 虚拟串口，也不实现 BLE、GATT 或 USB 串口；SSH / Telnet 当前仅提供连接表单与界面预留。
 
 ## 交付内容
 
@@ -15,7 +15,7 @@ PORTIX 是一个原生 macOS Bluetooth Classic SPP / RFCOMM Console 调试工具
 - `Scripts/generate_portix_icon.py`：透明背景 1024 母版与 AppIcon 尺寸集生成脚本
 - `icon/PORTIX-icon-1024.png`：RGBA 透明背景图标母版
 - `docs/screenshots/portix-icon-transparency-preview.png`：透明背景棋盘格预览
-- GitHub Releases：`PORTIX-1.2.1-macOS-arm64.zip`（应用二进制由维护者手动上传，不提交到源码仓库）
+- GitHub Releases：`PORTIX-1.3.0-macOS-arm64.zip`（应用二进制由维护者手动上传，不提交到源码仓库）
 
 ## 环境与 SDK 验证
 
@@ -66,18 +66,21 @@ App Sandbox 启用时使用以下 entitlement：
 - `com.apple.security.app-sandbox`
 - `com.apple.security.device.bluetooth`
 - `com.apple.security.files.user-selected.read-write`
+- `com.apple.security.files.downloads.read-write`
 
-自定义日志文件夹通过 `NSOpenPanel` 授权，并在日志记录期间保持 security-scoped access；停止日志或写入失败时释放权限和文件句柄。
+默认日志目录为用户 `Downloads` 文件夹；自定义日志文件夹通过 `NSOpenPanel` 授权，并持久化路径与 security-scoped bookmark。日志记录期间保持访问权限，停止日志或写入失败时释放权限和文件句柄。
 
 ## 蓝牙连接实现
 
 ### 1. 设备发现和配对
 
-- `IOBluetoothDeviceInquiry` 搜索附近经典蓝牙设备。
-- `IOBluetoothDevice.pairedDevices()` 显示系统已配对设备。
-- UI 将“已配对设备”和“本次扫描附近发现”分开，避免把历史配对记录误认为在线设备。
-- 未配对设备可直接调用 `IOBluetoothDevicePair`；支持 PIN、Numeric Comparison 和 Passkey 提示。
-- “系统选择器”调用 `IOBluetoothDeviceSelectorController`，并用 SPP UUID `0x1101` 让系统验证所选设备。
+- 左侧标题栏只保留“+”和系统原生侧边栏收起按钮，其他连接按钮不再占用顶部工具栏。
+- “+”弹出原生“添加连接”面板，包含“连接蓝牙适配器”和“连接远端设备”两个入口。
+- “连接蓝牙适配器”调用 `IOBluetoothDeviceSelectorController`，并用 SPP UUID `0x1101` 让系统验证所选设备。
+- 选中适配器后自动保存并加入“常用设备”、选中当前设备并发起 SPP 连接。
+- 左侧设备栏不再展示普通“已配对设备”、“附近发现”或普通“设备”分区，避免暴露无关个人蓝牙设备，也避免重复添加适配器。
+- “连接远端设备”提供 SSH / Telnet 表单、协议端口联动和输入校验，仅完成 UI 预留，暂不建立网络连接。
+- 底层仍保留经典蓝牙查询与配对回调实现，但不将其作为主界面的设备入口。
 
 ### 2. SPP 服务查询
 
@@ -131,7 +134,21 @@ Library/Application Support/PORTIX/portix.sqlite3
 
 数据库继续保留默认分组：核心交换机、接入交换机、防火墙、无线设备、其他设备。
 
-自 1.0.1 起，主界面暂时隐藏分组管理、分组组织和拖动排序，设备在“收藏”和“设备”区域中直接展示；新建或自动保存的设备在数据库层静默归入旧的“其他设备”分组。分组表、模型、默认数据和相关数据库方法全部保留，后续加入 SSH/Telnet 时可恢复分组界面。收藏、备注、最近连接时间及自动记住设备继续生效。
+主界面隐藏分组管理、分组组织和拖动排序，侧栏只展示“常用设备”；通过“+”中的“连接蓝牙适配器”选择的新适配器会自动加入常用设备，并在数据库层静默归入旧的“其他设备”分组。分组表、模型、默认数据和相关数据库方法全部保留，后续加入 SSH/Telnet 时可恢复分组界面。
+
+顶部标题栏只保留“+”添加按钮和系统原生侧边栏收起按钮；收起侧边栏后仍显示原生展开按钮。“添加连接”统一由左侧“+”发起，右侧标签栏不再重复放置“+”。
+
+## 1.3.0 更新
+
+- 终端改为画布内直接交互：连接后自动聚焦，支持字符实时发送、块状闪烁光标、Return / Tab / Backspace / Escape、方向键、Ctrl+C/D/Z、Cmd+C/Cmd+V。
+- 终端固定使用 ASCII 显示，移除主页面 ASCII / HEX 切换入口与 HEX 渲染状态。
+- 移除右下角悬浮命令栏；主页面顶部右侧提供“会话日志”，操作栏左对齐展示“查找、复制全部、清屏、快捷键、自动跟随”图文按钮。
+- 会话日志固定输出与屏显和键盘输入一致的 `.log` 纯文本，不包含文件头、时间戳、方向、HEX、RFCOMM 分包或转义控制序列；本地输入与远端回显自动去重。
+- 会话日志设置改为模态 Sheet，只保留保存路径；默认保存到用户 Downloads，自定义位置通过 UserDefaults + security-scoped bookmark 持久化。
+- 左侧设备栏移除普通已配对设备、附近发现和普通设备分区，只展示“常用设备”；“+”统一提供“连接蓝牙适配器”和“连接远端设备”两个入口。
+- 新增 SSH / Telnet 远端连接表单 UI：默认端口 22 / 23 联动、端口范围校验、密码安全输入；当前点击连接会明确提示尚未实现。
+- 所有设备标签均显示关闭按钮；关闭已连接会话前弹出确认，关闭最后一个标签后显示统一空状态。
+- 蓝牙连接、SDP、WF610Pro RFCOMM Channel 1 回退、终端解析和 SQLite 数据结构保持稳定。
 
 ## 1.2.1 左上角品牌与侧栏布局
 
@@ -209,39 +226,50 @@ Library/Application Support/PORTIX/portix.sqlite3
 ## Terminal
 
 - 多标签页，每个标签页独立连接、终端 buffer、日志器和统计
-- 命令输入、回车发送 `CRLF`
-- Ctrl+C、Ctrl+D、Ctrl+Z、ESC、TAB 快捷控制字符
+- 所有标签页都显示关闭按钮；已连接会话关闭前弹出确认，未连接或已断开会话直接关闭
+- 确认关闭时断开对应会话并停止其日志；关闭当前标签后切换到相邻标签，关闭最后一个后在终端区域显示空状态
+- 点击终端画布或连接成功后自动获得键盘焦点，直接在画布中输入
+- 普通字符实时发送；Return 发送 `CRLF`；远端回显不重复本地显示
+- Tab、Backspace、Escape、Ctrl+C/D/Z 与上下左右方向键直接映射为终端输入
+- 支持普通/应用光标模式（DECCKM `?1h/?1l`）和远端光标显示/隐藏（DECTCEM `?25h/?25l`）
+- 网格状态驱动块状光标：焦点时闪烁，失焦时低强调度，位置跟随 ANSI 光标移动、回车、换行和退格
+- Cmd+C 复制选中文本，Cmd+V 将剪贴板文本规范化为 CRLF 后发送
 - ANSI SGR 颜色、光标移动、清行/清屏、保存/恢复光标等基础 VT100 序列
-- RX 原始字节 ASCII / HEX Dump 切换
-- 清屏、复制全部、文本查找、自动滚动和暂停滚动
+- 终端画布固定使用 ASCII 文本显示，不提供 HEX 切换入口或历史模式恢复
+- 终端操作栏左对齐展示图文按钮：查找、复制全部、清屏、快捷键、自动跟随
+- 顶部连接状态和 RX/TX 常驻文字已移除；连接状态仍通过标签状态图标与终端提示表达
 - 浅色/深色模式下使用系统语义颜色
 - 不提供波特率、数据位、校验位、停止位或流控配置页面
 
-终端是专用 Console 的基础 ANSI/VT100 实现，不是完整 xterm 兼容层；滚动区域、鼠标上报和全部 DEC private mode 不在第一阶段范围内。
+终端是专用 Console 的基础 ANSI/VT100 实现，不是完整 xterm 兼容层；滚动区域、鼠标上报和除光标键/光标显示之外的 DEC private mode 暂未实现。
 
 ## SessionLogger
 
-- 一键开始/停止；支持暂停/继续
-- 记录原始 RX/TX 字节，不依赖 UI 渲染
-- 毫秒时间戳
-- TXT、LOG、HEX 三种格式
-- 自动文件名：`设备名称_年月日_时分秒.扩展名`
+- 窗口顶部工具栏最右侧提供“会话日志”菜单，可执行“开启会话日志 / 关闭会话日志”和打开“会话日志设置”
+- 会话日志设置以模态 Sheet 打开，只保留保存路径，并通过“确定 / 取消”关闭
+- 自定义保存路径使用 UserDefaults + 安全范围书签持久化，下次启动自动恢复
+- 默认文件名按 `设备名称_年月日_时分秒.log` 自动生成
+- 支持暂停/继续
+- 固定输出 `.log`，界面不提供 TXT、LOG、HEX 格式选择
+- 同时记录屏幕输出和键盘输入；远端回显会去重，不会因为本地输入与回显而重复写入
+- ANSI/VT100 光标移动、覆盖、回退、分页等控制序列会先转换为普通屏幕文字
+- 不包含文件头、时间戳、TX/RX 方向、字节长度、RFCOMM 分包、转义后的 `\\r\\n` 或 HEX
+- 键盘输入会直接进入日志，包括远端关闭回显时的密码输入；日志属于敏感文件，请妥善保管
+- 自动文件名：`设备名称_年月日_时分秒.log`
 - 自定义目录、默认目录、历史日志列表和预览
-- 独立串行磁盘队列，蓝牙回调只负责投递记录
+- 独立串行磁盘队列增量写入，蓝牙/RFCOMM 回调不等待磁盘 I/O
 - 写入失败时展示错误并停止记录，避免静默丢日志
 - 文件初始权限为 `0600`
 
-默认日志目录（ad-hoc 沙盒构建）：
+默认日志目录：
 
 ```text
-~/Library/Containers/com.portix.app/Data/Library/Application Support/PORTIX/Logs/
+~/Downloads/
 ```
 
 格式说明：
 
-- TXT：`[时间] RX/TX 字节数  转义后的文本`
-- LOG：时间、方向、长度、HEX、文本，以制表符分隔
-- HEX：每次 RFCOMM 回调的时间和原始字节 HEX Dump
+- `.log`：UTF-8 纯文本流，只包含屏幕可见文字和键盘输入；换行是真实换行字符，不包含控制序列转义文本或 HEX Dump。
 
 ## 测试
 
@@ -251,7 +279,7 @@ Library/Application Support/PORTIX/portix.sqlite3
 ./Scripts/run_smoke_tests.sh
 ```
 
-测试真实 SQLite 文件操作、设备移动、日志写入、ANSI/HEX 解析，以及 TerminalTheme 在 Aqua / Dark Aqua 下的动态背景和前景解析；不创建模拟 BluetoothTransport，也不把模拟数据冒充蓝牙通信。
+测试真实 SQLite 文件操作、日志位置持久化、SSH/Telnet 端口联动、日志写入、ANSI 解析，以及 TerminalTheme 在 Aqua / Dark Aqua 下的动态背景和前景解析；不创建模拟 BluetoothTransport，也不把模拟数据冒充蓝牙通信。
 
 ### 真实硬件诊断
 
@@ -355,11 +383,11 @@ xcrun swiftc -framework IOBluetooth Scripts/BluetoothRFCOMMProbe.swift -o /tmp/r
 - WF610Pro 本次 SDP 无响应属于已观察到的设备行为；其他设备仍按 SDP 标准流程获取 Channel。
 - 当前 `dist/PORTIX.app` 为 arm64 ad-hoc 构建，适合本机直接运行；跨机器分发需要正式 Developer ID 签名和公证。
 - 真实 RX 验收依赖一个会返回数据的 RS232 对端。
-- 阶段一不包含 SSH、BLE、GATT、USB 串口和其他传输。
+- 当前不包含 BLE、GATT、USB 串口和其他传输；SSH / Telnet 仅完成连接表单与交互界面，不建立网络连接。
 
 ## 发布
 
-- 当前版本：`v1.2.1`
+- 当前版本：`v1.3.0`
 - 目标平台：Apple Silicon（arm64）
-- Release 附件：`PORTIX-1.2.1-macOS-arm64.zip`
+- Release 附件：`PORTIX-1.3.0-macOS-arm64.zip`
 - 源码仓库不包含 `dist/`、`release/`、zip 或原始 ISO 文件。
