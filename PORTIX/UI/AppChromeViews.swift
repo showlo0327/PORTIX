@@ -187,11 +187,15 @@ struct AppTopBar: View {
 
 struct AppStatusBar: View {
     @EnvironmentObject private var model: AppModel
+    let viewportMetrics: TerminalViewportMetrics?
 
     var body: some View {
         Group {
             if let session = model.activeSession {
-                ActiveConnectionStatus(session: session)
+                ActiveConnectionStatus(
+                    session: session,
+                    viewportMetrics: viewportMetrics
+                )
             } else {
                 HStack(spacing: PortixSpacing.x2) {
                     PortixStatusDot(status: .disconnected)
@@ -213,6 +217,7 @@ struct AppStatusBar: View {
 
 private struct ActiveConnectionStatus: View {
     @ObservedObject var session: TerminalSession
+    let viewportMetrics: TerminalViewportMetrics?
 
     var body: some View {
         HStack(spacing: PortixSpacing.x2) {
@@ -223,19 +228,14 @@ private struct ActiveConnectionStatus: View {
                 tone: presentation.tone
             )
 
-            if let protocolKind = presentation.protocolKind {
-                PortixProtocolBadge(kind: protocolKind)
-            }
-
-            if let endpoint = presentation.endpoint {
-                Text(endpoint)
-                    .font(PortixTypography.monospacedMetadata)
-                    .foregroundStyle(PortixColors.textSecondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
-
             Spacer(minLength: 0)
+
+            if case .connected = session.transportState {
+                TerminalRuntimeStatus(
+                    terminal: session.terminal,
+                    viewportMetrics: viewportMetrics
+                )
+            }
         }
         .padding(.horizontal, 14)
         .accessibilityElement(children: .combine)
@@ -254,54 +254,58 @@ private struct ActiveConnectionStatus: View {
             return ConnectionStatusPresentation(
                 status: .connecting,
                 title: "正在连接",
-                tone: .warning,
-                protocolKind: protocolKind(for: session.capabilities.kind)
+                tone: .warning
             )
 
-        case .connected(let info):
+        case .connected:
             return ConnectionStatusPresentation(
                 status: .connected,
                 title: "已连接",
-                tone: .success,
-                protocolKind: protocolKind(for: info.kind),
-                endpoint: displayEndpoint(info.endpoint, kind: info.kind)
+                tone: .success
             )
 
         case .disconnecting:
             return ConnectionStatusPresentation(
                 status: .connecting,
                 title: "正在断开",
-                tone: .warning,
-                protocolKind: protocolKind(for: session.capabilities.kind)
+                tone: .warning
             )
 
         case .failed:
             return ConnectionStatusPresentation(
                 status: .failed,
                 title: "连接失败",
-                tone: .error,
-                protocolKind: protocolKind(for: session.capabilities.kind)
+                tone: .error
             )
         }
     }
+}
 
-    private func protocolKind(
-        for kind: TerminalTransportKind
-    ) -> PortixProtocolKind {
-        switch kind {
-        case .bluetooth: return .bluetooth
-        case .ssh: return .ssh
-        }
-    }
+private struct TerminalRuntimeStatus: View {
+    @ObservedObject var terminal: TerminalEmulator
+    let viewportMetrics: TerminalViewportMetrics?
 
-    private func displayEndpoint(
-        _ endpoint: String,
-        kind: TerminalTransportKind
-    ) -> String {
-        guard kind == .ssh, endpoint.hasPrefix("ssh://") else {
-            return endpoint
+    var body: some View {
+        HStack(spacing: PortixSpacing.x2) {
+            Text("UTF-8")
+            PortixDivider(axis: .vertical)
+                .frame(height: 12)
+            Text(
+                "行 \(terminal.cursorSnapshot.lineIndex + 1)，" +
+                "列 \(terminal.cursorSnapshot.column + 1)"
+            )
+            if let viewportMetrics {
+                PortixDivider(axis: .vertical)
+                    .frame(height: 12)
+                Text("\(viewportMetrics.columns)×\(viewportMetrics.rows)")
+                    .accessibilityLabel(
+                        "终端画布 \(viewportMetrics.columns) 列 \(viewportMetrics.rows) 行"
+                    )
+            }
         }
-        return String(endpoint.dropFirst("ssh://".count))
+        .font(PortixTypography.monospacedMetadata)
+        .foregroundStyle(PortixColors.textSecondary)
+        .lineLimit(1)
     }
 }
 
@@ -309,8 +313,6 @@ private struct ConnectionStatusPresentation {
     let status: PortixConnectionStatus
     let title: String
     let tone: PortixStatusTone
-    var protocolKind: PortixProtocolKind?
-    var endpoint: String?
 }
 
 struct SidebarResizeHandle: View {

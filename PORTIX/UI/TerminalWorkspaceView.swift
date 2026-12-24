@@ -1,17 +1,23 @@
+import AppKit
 import SwiftUI
 
 struct TerminalWorkspaceView: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject var session: TerminalSession
     @ObservedObject var terminal: TerminalEmulator
+    @Binding private var viewportMetrics: TerminalViewportMetrics?
 
     @State private var showsFind = false
     @State private var findText = ""
     @State private var findStatus = ""
 
-    init(session: TerminalSession) {
+    init(
+        session: TerminalSession,
+        viewportMetrics: Binding<TerminalViewportMetrics?>
+    ) {
         self.session = session
         self.terminal = session.terminal
+        self._viewportMetrics = viewportMetrics
     }
 
     var body: some View {
@@ -106,10 +112,7 @@ struct TerminalWorkspaceView: View {
 
             Spacer(minLength: PortixSpacing.x2)
 
-            TerminalToolbarSessionInfo(session: session)
-
-            SessionLogToolbarMenu(session: session)
-                .environmentObject(model)
+            TerminalToolbarConnectionStatus(session: session)
         }
         .padding(.horizontal, PortixSpacing.x3)
         .frame(height: PortixMetrics.terminalToolbarHeight)
@@ -121,36 +124,51 @@ struct TerminalWorkspaceView: View {
     }
 
     private var terminalCanvas: some View {
-        ZStack(alignment: .bottomTrailing) {
-            Color(nsColor: TerminalTheme.background)
+        GeometryReader { proxy in
+            ZStack(alignment: .bottomTrailing) {
+                Color(nsColor: TerminalTheme.background)
 
-            TerminalTextView(
-                attributedText: terminal.display,
-                selectedRange: terminal.selectedRange,
-                cursor: terminal.cursorSnapshot,
-                applicationCursorKeys: terminal.applicationCursorKeys,
-                isCursorVisible: terminal.isCursorVisible,
-                inputEnabled: session.connectionState.isConnected,
-                inputConfiguration: .console,
-                onInput: { data in
-                    _ = session.sendTerminalInput(data)
-                },
-                scrollState: $session.scrollState,
-                scrollRevision: terminal.scrollRevision
-            )
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .overlay(alignment: .bottomTrailing) {
-                scrollStatusOverlay
-                    .padding(PortixSpacing.x4)
+                TerminalTextView(
+                    attributedText: terminal.display,
+                    selectedRange: terminal.selectedRange,
+                    cursor: terminal.cursorSnapshot,
+                    applicationCursorKeys: terminal.applicationCursorKeys,
+                    isCursorVisible: terminal.isCursorVisible,
+                    inputEnabled: session.connectionState.isConnected,
+                    inputConfiguration: .console,
+                    onInput: { data in
+                        _ = session.sendTerminalInput(data)
+                    },
+                    scrollState: $session.scrollState,
+                    scrollRevision: terminal.scrollRevision
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(alignment: .bottomTrailing) {
+                    scrollStatusOverlay
+                        .padding(PortixSpacing.x4)
+                }
+
+                if terminal.display.length == 0 {
+                    connectionHintOverlay
+                        .allowsHitTesting(false)
+                }
             }
-
-            if terminal.display.length == 0 {
-                connectionHintOverlay
-                    .allowsHitTesting(false)
+            .frame(width: proxy.size.width, height: proxy.size.height)
+            .onAppear {
+                updateViewportMetrics(for: proxy.size)
+            }
+            .onChange(of: proxy.size) { _, newSize in
+                updateViewportMetrics(for: newSize)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipped()
+    }
+
+    private func updateViewportMetrics(for size: CGSize) {
+        let metrics = TerminalViewportMetrics(viewportSize: size)
+        if viewportMetrics != metrics {
+            viewportMetrics = metrics
+        }
     }
 
     @ViewBuilder
@@ -452,30 +470,18 @@ struct TerminalWorkspaceView: View {
     }
 }
 
-private struct TerminalToolbarSessionInfo: View {
+private struct TerminalToolbarConnectionStatus: View {
     @ObservedObject var session: TerminalSession
 
     var body: some View {
         let presentation = TerminalSessionVisualState(state: session.transportState)
-        VStack(alignment: .trailing, spacing: 1) {
-            Text(session.title)
-                .font(PortixTypography.caption.weight(.medium))
-                .foregroundStyle(PortixColors.textPrimary)
-                .lineLimit(1)
-                .truncationMode(.tail)
-
-            HStack(spacing: 4) {
-                Image(systemName: presentation.systemImage)
-                    .font(.system(size: presentation.iconSize, weight: .semibold))
-                Text(presentation.title)
-                    .font(PortixTypography.caption)
-            }
-            .foregroundStyle(presentation.color)
+        HStack(spacing: 6) {
+            PortixStatusDot(status: presentation.dotStatus, size: 6)
+            PortixStatusText(text: presentation.title, tone: presentation.tone)
         }
-        .frame(maxWidth: 112, alignment: .trailing)
-        .help(session.lastError ?? "\(session.title) · \(presentation.title)")
+        .help(session.lastError ?? presentation.title)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(session.title)，\(presentation.title)")
+        .accessibilityLabel(presentation.title)
     }
 }
 
@@ -484,6 +490,8 @@ private struct TerminalSessionVisualState {
     let systemImage: String
     let iconSize: CGFloat
     let color: Color
+    let dotStatus: PortixConnectionStatus
+    let tone: PortixStatusTone
 
     init(state: TerminalConnectionState) {
         switch state {
@@ -492,27 +500,55 @@ private struct TerminalSessionVisualState {
             systemImage = "circle.fill"
             iconSize = 7
             color = PortixColors.textSecondary
+            dotStatus = .disconnected
+            tone = .secondary
         case .connecting:
             title = "正在连接"
             systemImage = "ellipsis.circle.fill"
             iconSize = 12
             color = PortixColors.warning
+            dotStatus = .connecting
+            tone = .warning
         case .connected:
             title = "已连接"
             systemImage = "checkmark.circle.fill"
             iconSize = 12
             color = PortixColors.success
+            dotStatus = .connected
+            tone = .success
         case .disconnecting:
             title = "正在断开"
             systemImage = "arrow.triangle.2.circlepath"
             iconSize = 11
             color = PortixColors.warning
+            dotStatus = .connecting
+            tone = .warning
         case .failed:
             title = "连接失败"
             systemImage = "exclamationmark.triangle.fill"
             iconSize = 11
             color = PortixColors.errorForeground
+            dotStatus = .failed
+            tone = .error
         }
+    }
+}
+
+struct TerminalViewportMetrics: Equatable {
+    let columns: Int
+    let rows: Int
+
+    init(viewportSize: CGSize) {
+        let cellWidth = max(
+            1,
+            ("M" as NSString).size(withAttributes: [
+                .font: TerminalTheme.regularFont
+            ]).width
+        )
+        let availableWidth = max(0, viewportSize.width - 36)
+        let availableHeight = max(0, viewportSize.height - 32)
+        columns = max(1, Int(floor(availableWidth / cellWidth)))
+        rows = max(1, Int(floor(availableHeight / TerminalTheme.lineHeight)))
     }
 }
 

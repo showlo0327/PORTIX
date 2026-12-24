@@ -235,6 +235,7 @@ final class AppModel: ObservableObject {
             do {
                 try database.setFavorite(address: peer.address, isFavorite: true)
                 devices = try database.loadDevices()
+                FavoriteActivityStore.markBluetooth(address: peer.address)
             } catch {
                 errorMessage = error.localizedDescription
             }
@@ -588,6 +589,9 @@ final class AppModel: ObservableObject {
             updated.notes = notes
             try database.saveDevice(updated)
             devices = try database.loadDevices()
+            if favorite {
+                FavoriteActivityStore.markBluetooth(address: record.address)
+            }
             selectedDeviceAddress = record.address
         } catch {
             errorMessage = error.localizedDescription
@@ -595,9 +599,19 @@ final class AppModel: ObservableObject {
     }
 
     func updateDevice(_ device: DeviceRecord) {
+        let wasFavorite = devices.first(where: {
+            $0.address == device.address
+        })?.isFavorite
         do {
             try database.saveDevice(device)
             devices = try database.loadDevices()
+            if let wasFavorite, wasFavorite != device.isFavorite {
+                if device.isFavorite {
+                    FavoriteActivityStore.markBluetooth(address: device.address)
+                } else {
+                    FavoriteActivityStore.clearBluetooth(address: device.address)
+                }
+            }
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -606,6 +620,7 @@ final class AppModel: ObservableObject {
     func deleteDevice(address: String) {
         do {
             try database.deleteDevice(address: address)
+            FavoriteActivityStore.clearBluetooth(address: address)
             devices = try database.loadDevices()
             if selectedDeviceAddress == address {
                 selectedDeviceAddress = nil
@@ -617,9 +632,15 @@ final class AppModel: ObservableObject {
 
     func toggleFavorite(address: String) {
         guard let index = devices.firstIndex(where: { $0.address == address }) else { return }
+        let willFavorite = !devices[index].isFavorite
         do {
-            try database.setFavorite(address: address, isFavorite: !devices[index].isFavorite)
+            try database.setFavorite(address: address, isFavorite: willFavorite)
             devices = try database.loadDevices()
+            if willFavorite {
+                FavoriteActivityStore.markBluetooth(address: address)
+            } else {
+                FavoriteActivityStore.clearBluetooth(address: address)
+            }
         } catch {
             errorMessage = error.localizedDescription
         }

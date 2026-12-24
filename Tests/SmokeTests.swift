@@ -1222,6 +1222,48 @@ struct PORTIXSmokeTests {
             UnifiedSidebarOrder.moving(first, in: [second, first], before: second.id).map(\.id)
                 == [first.id, second.id]
         )
+
+        let suiteName = "PORTIXSmoke.FavoriteActivity.\(UUID().uuidString)"
+        let favoriteDefaults = UserDefaults(suiteName: suiteName)!
+        defer { favoriteDefaults.removePersistentDomain(forName: suiteName) }
+        FavoriteActivityStore.markBluetooth(
+            address: bluetooth.address,
+            at: Date(timeIntervalSince1970: 100),
+            defaults: favoriteDefaults
+        )
+        FavoriteActivityStore.markSSH(
+            id: host.id,
+            at: Date(timeIntervalSince1970: 200),
+            defaults: favoriteDefaults
+        )
+        precondition(
+            FavoriteActivityStore.sortedFavorites(
+                [first, second],
+                defaults: favoriteDefaults
+            ).map(\.id) == [second.id, first.id],
+            "最近收藏的设备应排在常用设备前面"
+        )
+        FavoriteActivityStore.markBluetooth(
+            address: bluetooth.address,
+            at: Date(timeIntervalSince1970: 300),
+            defaults: favoriteDefaults
+        )
+        precondition(
+            FavoriteActivityStore.sortedFavorites(
+                [first, second],
+                defaults: favoriteDefaults
+            ).map(\.id) == [first.id, second.id]
+        )
+        FavoriteActivityStore.clearBluetooth(
+            address: bluetooth.address,
+            defaults: favoriteDefaults
+        )
+        precondition(
+            FavoriteActivityStore.timestamp(
+                for: first,
+                defaults: favoriteDefaults
+            ) == nil
+        )
     }
 
     private static func testSSHHostKeyTrustStore(root: URL) throws {

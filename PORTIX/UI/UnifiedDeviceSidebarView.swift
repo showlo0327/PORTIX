@@ -6,7 +6,6 @@ struct UnifiedDeviceSidebarContent: View {
     @ObservedObject var model: AppModel
     @ObservedObject var sshManager: SSHHostManagementModel
 
-    @State private var selection: UnifiedDeviceSelection?
     @State private var deviceEditor: DeviceEditorContext?
     @State private var sshEditor: SSHHostEditorContext?
     @State private var groupEditor: UnifiedGroupEditorContext?
@@ -40,25 +39,9 @@ struct UnifiedDeviceSidebarContent: View {
         .alert(item: $deleteConfirmation) { confirmation in
             deleteAlert(confirmation)
         }
-        .onAppear {
-            synchronizeSelection()
-        }
-        .onChange(of: selection) { _, newSelection in
-            applySelection(newSelection)
-        }
         .onChange(of: searchText) { _, newValue in
             if SidebarSearch.normalizedQuery(newValue).isEmpty {
                 searchCollapsedGroupIDs.removeAll()
-            }
-        }
-        .onChange(of: model.selectedDeviceAddress) { _, _ in
-            if model.sidebarMode == .bluetooth {
-                selection = model.selectedDeviceAddress.map(UnifiedDeviceSelection.bluetooth)
-            }
-        }
-        .onChange(of: sshManager.selectedHostID) { _, hostID in
-            if model.sidebarMode == .ssh {
-                selection = hostID.map(UnifiedDeviceSelection.ssh)
             }
         }
     }
@@ -89,8 +72,8 @@ struct UnifiedDeviceSidebarContent: View {
     }
 
     private var deviceList: some View {
-        List(selection: $selection) {
-            commonBluetoothRows
+        List {
+            commonFavoriteRows
             ungroupedRows
 
             ForEach(visibleGroups) { group in
@@ -103,11 +86,11 @@ struct UnifiedDeviceSidebarContent: View {
     }
 
     @ViewBuilder
-    private var commonBluetoothRows: some View {
-        let favorites = displayedFavoriteDevices
+    private var commonFavoriteRows: some View {
+        let favorites = displayedFavoriteItems
         if !isSearching || !favorites.isEmpty {
             SidebarStaticSectionHeader(
-                title: "常用蓝牙适配器",
+                title: "常用设备",
                 systemImage: "star.fill",
                 systemImageTint: PortixColors.accentForeground,
                 count: favorites.count
@@ -117,16 +100,12 @@ struct UnifiedDeviceSidebarContent: View {
             .selectionDisabled(true)
 
             if favorites.isEmpty {
-                SidebarEmptyRow(text: "暂无常用蓝牙适配器")
+                SidebarEmptyRow(text: "暂无常用设备")
                     .sidebarListRow()
                     .selectionDisabled(true)
             } else {
-                ForEach(favorites) { device in
-                    unifiedBluetoothRow(
-                        device,
-                        inGroupID: nil,
-                        allowsDragging: false
-                    )
+                ForEach(favorites) { item in
+                    favoriteRow(item)
                 }
             }
         }
@@ -255,22 +234,17 @@ struct UnifiedDeviceSidebarContent: View {
         !normalizedQuery.isEmpty
     }
 
-    private var displayedFavoriteDevices: [DeviceRecord] {
-        let favorites = model.favoriteDevices.sorted {
-            switch ($0.lastConnectedAt, $1.lastConnectedAt) {
-            case let (left?, right?) where left != right:
-                return left > right
-            case (nil, _?):
-                return false
-            case (_?, nil):
-                return true
-            default:
-                return $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
-            }
-        }
+    private var displayedFavoriteItems: [UnifiedSidebarItem] {
+        var favorites = model.favoriteDevices.map(UnifiedSidebarItem.bluetooth)
+        favorites.append(
+            contentsOf: sshManager.hosts
+                .filter(\.isFavorite)
+                .map(UnifiedSidebarItem.ssh)
+        )
+        favorites = FavoriteActivityStore.sortedFavorites(favorites)
         guard isSearching else { return favorites }
         return favorites.filter {
-            SidebarSearch.matches(query: searchText, device: $0)
+            SidebarSearch.matches(query: searchText, item: $0)
         }
     }
 
@@ -285,7 +259,7 @@ struct UnifiedDeviceSidebarContent: View {
     }
 
     private var hasSearchResults: Bool {
-        !displayedFavoriteDevices.isEmpty
+        !displayedFavoriteItems.isEmpty
             || !displayedUngroupedItems.isEmpty
             || model.unifiedDeviceGroups.contains { !displayedItems(in: $0).isEmpty }
     }
@@ -337,6 +311,16 @@ struct UnifiedDeviceSidebarContent: View {
     }
 
     @ViewBuilder
+    private func favoriteRow(_ item: UnifiedSidebarItem) -> some View {
+        switch item {
+        case .bluetooth(let device):
+            unifiedBluetoothRow(device, inGroupID: nil, allowsDragging: false)
+        case .ssh(let host):
+            unifiedSSHRow(host, inGroupID: nil, allowsDragging: false)
+        }
+    }
+
+    @ViewBuilder
     private func unifiedBluetoothRow(
         _ device: DeviceRecord,
         inGroupID groupID: String?,
@@ -350,7 +334,7 @@ struct UnifiedDeviceSidebarContent: View {
             isFavorite: device.isFavorite,
             isEnabled: true,
             state: bluetoothState(for: device),
-            isSelected: allowsDragging && selection == .bluetooth(device.address),
+            isSelected: false,
             isDropTarget: deviceDropTargetID == .bluetooth(device.address),
             toggleFavorite: {
                 model.toggleFavorite(address: device.address)
@@ -381,11 +365,6 @@ struct UnifiedDeviceSidebarContent: View {
                         }
                     )
                 )
-                .tag(UnifiedDeviceSelection.bluetooth(device.address))
-                .onTapGesture {
-                    model.selectedDeviceAddress = device.address
-                    model.sidebarMode = .bluetooth
-                }
                 .onTapGesture(count: 2) {
                     model.selectedDeviceAddress = device.address
                     model.connectSelected()
@@ -395,10 +374,6 @@ struct UnifiedDeviceSidebarContent: View {
                 }
         } else {
             row
-                .onTapGesture {
-                    model.selectedDeviceAddress = device.address
-                    model.sidebarMode = .bluetooth
-                }
                 .onTapGesture(count: 2) {
                     model.selectedDeviceAddress = device.address
                     model.connectSelected()
@@ -411,6 +386,14 @@ struct UnifiedDeviceSidebarContent: View {
 
     @ViewBuilder
     private func bluetoothContextMenu(_ device: DeviceRecord) -> some View {
+        Text("设备：\(device.name)")
+        Text("地址：\(device.address)")
+        Text("状态：\(connectionStatusText(for: bluetoothState(for: device)))")
+        Text("分组：\(unifiedGroupName(bluetoothGroupID: device.groupID))")
+        if !device.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            Text("备注：\(device.notes.trimmingCharacters(in: .whitespacesAndNewlines))")
+        }
+        Divider()
         Button("连接") {
             model.selectedDeviceAddress = device.address
             model.connectSelected()
@@ -428,9 +411,10 @@ struct UnifiedDeviceSidebarContent: View {
     @ViewBuilder
     private func unifiedSSHRow(
         _ host: SSHHostRecord,
-        inGroupID groupID: String?
+        inGroupID groupID: String?,
+        allowsDragging: Bool = true
     ) -> some View {
-        UnifiedDeviceRow(
+        let row = UnifiedDeviceRow(
             title: host.name,
             detail: "\(host.username)@\(host.host):\(host.port)",
             note: host.notes,
@@ -438,49 +422,68 @@ struct UnifiedDeviceSidebarContent: View {
             isFavorite: host.isFavorite,
             isEnabled: host.isEnabled,
             state: sshConnectionState(for: host),
-            isSelected: selection == .ssh(host.id),
+            isSelected: false,
             isDropTarget: deviceDropTargetID == .ssh(host.id),
             toggleFavorite: {
                 sshManager.toggleFavorite(id: host.id)
             }
         )
         .sidebarListRow()
-        .onDrag {
-            let itemID = UnifiedDeviceSelection.ssh(host.id)
-            draggedDeviceSelection = itemID
-            draggedGroupID = nil
-            return NSItemProvider(object: "device:\(host.id.uuidString)" as NSString)
-        }
-        .onDrop(
-            of: [UTType.text],
-            delegate: UnifiedDeviceDropDelegate(
-                draggedDevice: $draggedDeviceSelection,
-                targetID: .ssh(host.id),
-                dropTargetID: $deviceDropTargetID,
-                move: { source, target in
-                    model.moveUnifiedDevice(
-                        source,
-                        toGroupID: groupID,
-                        before: target
+
+        if allowsDragging {
+            row
+                .onDrag {
+                    let itemID = UnifiedDeviceSelection.ssh(host.id)
+                    draggedDeviceSelection = itemID
+                    draggedGroupID = nil
+                    return NSItemProvider(
+                        object: "device:\(host.id.uuidString)" as NSString
                     )
                 }
-            )
-        )
-        .tag(UnifiedDeviceSelection.ssh(host.id))
-        .onTapGesture {
-            sshManager.selectedHostID = host.id
-            model.sidebarMode = .ssh
-        }
-        .onTapGesture(count: 2) {
-            model.requestSSHConnection(to: host)
-        }
-        .contextMenu {
-            sshContextMenu(host)
+                .onDrop(
+                    of: [UTType.text],
+                    delegate: UnifiedDeviceDropDelegate(
+                        draggedDevice: $draggedDeviceSelection,
+                        targetID: .ssh(host.id),
+                        dropTargetID: $deviceDropTargetID,
+                        move: { source, target in
+                            model.moveUnifiedDevice(
+                                source,
+                                toGroupID: groupID,
+                                before: target
+                            )
+                        }
+                    )
+                )
+                .onTapGesture(count: 2) {
+                    model.requestSSHConnection(to: host)
+                }
+                .contextMenu {
+                    sshContextMenu(host)
+                }
+        } else {
+            row
+                .onTapGesture(count: 2) {
+                    model.requestSSHConnection(to: host)
+                }
+                .contextMenu {
+                    sshContextMenu(host)
+                }
         }
     }
 
     @ViewBuilder
     private func sshContextMenu(_ host: SSHHostRecord) -> some View {
+        Text("主机：\(host.name)")
+        Text("连接：\(host.username)@\(host.host):\(host.port)")
+        Text(
+            "状态：\(host.isEnabled ? connectionStatusText(for: sshConnectionState(for: host)) : "已停用")"
+        )
+        Text("分组：\(unifiedGroupName(sshGroupID: host.groupID))")
+        if !host.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            Text("备注：\(host.notes.trimmingCharacters(in: .whitespacesAndNewlines))")
+        }
+        Divider()
         Button("连接") {
             model.requestSSHConnection(to: host)
         }
@@ -573,27 +576,34 @@ struct UnifiedDeviceSidebarContent: View {
         model.sshConnectionState(forHostID: host.id) ?? .disconnected
     }
 
-    private func synchronizeSelection() {
-        if model.sidebarMode == .ssh, let hostID = sshManager.selectedHostID {
-            selection = .ssh(hostID)
-        } else if let address = model.selectedDeviceAddress {
-            selection = .bluetooth(address)
+    private func connectionStatusText(for state: TerminalConnectionState) -> String {
+        switch state {
+        case .disconnected: return "未连接"
+        case .connecting: return "正在连接"
+        case .connected: return "已连接"
+        case .disconnecting: return "正在断开"
+        case .failed: return "连接失败"
         }
     }
 
-    private func applySelection(_ selection: UnifiedDeviceSelection?) {
-        switch selection {
-        case .bluetooth(let address):
-            model.selectedDeviceAddress = address
-            sshManager.selectedHostID = nil
-            model.sidebarMode = .bluetooth
-        case .ssh(let hostID):
-            sshManager.selectedHostID = hostID
-            model.selectedDeviceAddress = nil
-            model.sidebarMode = .ssh
-        case nil:
-            break
+    private func unifiedGroupName(bluetoothGroupID: UUID?) -> String {
+        guard let bluetoothGroupID,
+              let group = model.unifiedDeviceGroups.first(where: {
+                  $0.bluetoothGroupID == bluetoothGroupID
+              }) else {
+            return "未分组"
         }
+        return group.name
+    }
+
+    private func unifiedGroupName(sshGroupID: UUID?) -> String {
+        guard let sshGroupID,
+              let group = model.unifiedDeviceGroups.first(where: {
+                  $0.sshGroupID == sshGroupID
+              }) else {
+            return "未分组"
+        }
+        return group.name
     }
 
     private func deleteAlert(_ confirmation: UnifiedDeleteConfirmation) -> Alert {

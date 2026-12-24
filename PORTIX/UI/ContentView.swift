@@ -5,6 +5,7 @@ struct ContentView: View {
 
     @State private var isSidebarVisible = true
     @State private var sidebarWidth = PortixMetrics.sidebarDefaultWidth
+    @State private var terminalViewportMetrics: TerminalViewportMetrics?
 
     private let sidebarWidthRange = PortixMetrics.sidebarMinWidth...PortixMetrics.sidebarMaxWidth
 
@@ -34,7 +35,7 @@ struct ContentView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            AppStatusBar()
+            AppStatusBar(viewportMetrics: terminalViewportMetrics)
         }
         .background(PortixColors.background)
         .background(WindowChromeConfigurator())
@@ -85,7 +86,10 @@ struct ContentView: View {
                 }
             )
         } else if let session = model.activeSession {
-            TerminalWorkspaceView(session: session)
+            TerminalWorkspaceView(
+                session: session,
+                viewportMetrics: $terminalViewportMetrics
+            )
                 .id(session.id)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {

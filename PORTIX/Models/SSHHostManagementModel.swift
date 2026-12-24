@@ -134,6 +134,9 @@ final class SSHHostManagementModel: ObservableObject {
             credentialPresence[record.id] = false
             sortHosts()
             selectedHostID = record.id
+            if record.isFavorite {
+                FavoriteActivityStore.markSSH(id: record.id)
+            }
             errorMessage = nil
             return record
         } catch {
@@ -153,6 +156,13 @@ final class SSHHostManagementModel: ObservableObject {
             var local = updated
             local.updatedAt = Date()
             replaceHost(local)
+            if original.isFavorite != updated.isFavorite {
+                if updated.isFavorite {
+                    FavoriteActivityStore.markSSH(id: updated.id)
+                } else {
+                    FavoriteActivityStore.clearSSH(id: updated.id)
+                }
+            }
             errorMessage = nil
             return true
         } catch {
@@ -164,6 +174,7 @@ final class SSHHostManagementModel: ObservableObject {
     func deleteHost(id: UUID) {
         do {
             try database.deleteSSHHost(id: id)
+            FavoriteActivityStore.clearSSH(id: id)
             hosts.removeAll { $0.id == id }
             credentialPresence[id] = nil
             if selectedHostID == id {
@@ -186,6 +197,11 @@ final class SSHHostManagementModel: ObservableObject {
             guard let index = hosts.firstIndex(where: { $0.id == id }) else { return }
             hosts[index].isFavorite = isFavorite
             hosts[index].updatedAt = Date()
+            if isFavorite {
+                FavoriteActivityStore.markSSH(id: id)
+            } else {
+                FavoriteActivityStore.clearSSH(id: id)
+            }
             errorMessage = nil
         } catch {
             errorMessage = Self.userMessage(for: error)
