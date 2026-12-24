@@ -23,7 +23,13 @@ struct PORTIXLocalShellTests {
         probe.start()
         let started = await probe.wait { probe.transport.currentState.isConnected }
         precondition(started, "真实 PTY 中的默认 Shell 应启动成功")
+        let promptReady = await probe.wait {
+            probe.emulator.cursorSnapshot.column > 0
+                && !probe.emulator.screenText.contains("\n")
+        }
+        precondition(promptReady, "应渲染初始 Shell 提示符")
 
+        try await testEmptyEnterAndPromptRendering(probe)
         try await testCommandExecutionAndUTF8(probe)
         try await testANSIOutput(probe)
         try await testControlCharacters(probe)
@@ -103,6 +109,78 @@ struct PORTIXLocalShellTests {
         precondition(executed, "命令应在真实 Shell 中执行并返回输出")
         let decodedChinese = await probe.waitOutput("中文")
         precondition(decodedChinese, "真实 Shell 的中文 UTF-8 输出应保持完整")
+    }
+
+    @MainActor
+    private static func testEmptyEnterAndPromptRendering(
+        _ probe: ShellProbe
+    ) async throws {
+        let prompt = probe.emulator.screenText
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let initialCursorColumn = probe.emulator.cursorSnapshot.column
+        let originalPID = probe.transport.processIdentifier
+        precondition(!prompt.isEmpty)
+
+        for lineIndex in 1...5 {
+            probe.transport.send(Data([0x0D]))
+            let advanced = await probe.wait {
+                probe.emulator.cursorSnapshot.lineIndex == lineIndex
+            }
+            precondition(advanced, "空 Enter 应产生下一行提示符")
+            try? await Task.sleep(for: .milliseconds(50))
+            let lines = probe.emulator.screenText.components(separatedBy: "\n")
+            precondition(lines.count == lineIndex + 1)
+            precondition(lines.allSatisfy {
+                $0.trimmingCharacters(in: .whitespacesAndNewlines) == prompt
+            })
+            precondition(
+                probe.emulator.cursorSnapshot.column == initialCursorColumn,
+                "新提示符的光标列必须与初始提示符一致"
+            )
+        }
+        precondition(probe.transport.currentState.isConnected)
+        precondition(probe.transport.processIdentifier == originalPID)
+        precondition(probe.exits.isEmpty, "空 Enter 不能被当作 EOF")
+
+        probe.transport.send(Data("pwd\r".utf8))
+        let executedPWD = await probe.wait {
+            probe.emulator.screenText.contains(probe.workingDirectory)
+        }
+        precondition(executedPWD, "输入 pwd 并回车应执行命令")
+        let pwdLine = probe.emulator.cursorSnapshot.lineIndex
+        probe.transport.send(Data("printf 'PORTIX_TEST\\n'\r".utf8))
+        let printedMarker = await probe.wait {
+            probe.emulator.screenText.contains("\nPORTIX_TEST\n")
+        }
+        precondition(printedMarker, "printf 命令输出应显示在终端画布")
+
+        let afterCommandLine = probe.emulator.cursorSnapshot.lineIndex
+        probe.transport.send(Data([0x0D]))
+        let emptyAfterCommand = await probe.wait {
+            probe.emulator.cursorSnapshot.lineIndex == afterCommandLine + 1
+        }
+        precondition(emptyAfterCommand, "命令结束后的空 Enter 应再次换行")
+        let finalPrompt = probe.emulator.screenText
+            .components(separatedBy: "\n")
+            .last?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        precondition(finalPrompt == prompt)
+        precondition(
+            probe.emulator.cursorSnapshot.column == initialCursorColumn
+        )
+        precondition(afterCommandLine >= pwdLine)
+
+        let beforeEraseLine = probe.emulator.cursorSnapshot.lineIndex
+        probe.transport.send(Data("typo".utf8))
+        try? await Task.sleep(for: .milliseconds(80))
+        probe.transport.send(Data([0x7F, 0x7F, 0x7F, 0x7F]))
+        probe.transport.send(Data([0x0D]))
+        let erasedThenEmpty = await probe.wait {
+            probe.emulator.cursorSnapshot.lineIndex == beforeEraseLine + 1
+        }
+        precondition(erasedThenEmpty, "删除全部输入后按 Enter 应提交空行")
+        precondition(probe.transport.currentState.isConnected)
+        precondition(probe.exits.isEmpty)
     }
 
     @MainActor
@@ -285,16 +363,20 @@ struct PORTIXLocalShellTests {
 @MainActor
 private final class ShellProbe {
     let transport: LocalShellTransport
+    let emulator = TerminalEmulator()
+    let workingDirectory: String
     private(set) var output = Data()
     private(set) var exits: [LocalShellExitStatus] = []
 
     init(configuration: LocalShellConfiguration) {
         transport = LocalShellTransport(configuration: configuration)
+        workingDirectory = configuration.workingDirectory
         transport.eventHandler = { [weak self] event in
             guard let self else { return }
             switch event {
             case .received(let data, _):
                 self.output.append(data)
+                self.emulator.feed(data)
             case .exited(let status):
                 self.exits.append(status)
             case .stateChanged, .sent, .error:

@@ -2877,6 +2877,17 @@ struct PORTIXSmokeTests {
         precondition(editor.display.string == "XZc")
         precondition(editor.cursorSnapshot.column == 2)
         precondition(editor.cursorSnapshot.utf16Offset == 2)
+
+        let repeatedCR = TerminalEmulator()
+        repeatedCR.feed(Data("prompt\r\r\nprompt".utf8))
+        try? await Task.sleep(for: .milliseconds(80))
+        precondition(repeatedCR.screenText == "prompt\nprompt")
+        precondition(repeatedCR.display.string == "prompt\nprompt")
+        precondition(repeatedCR.cursorSnapshot == TerminalCursorSnapshot(
+            lineIndex: 1,
+            column: 6,
+            utf16Offset: 13
+        ))
     }
 
     private static func testTerminalInput() {
@@ -2961,6 +2972,12 @@ struct PORTIXSmokeTests {
         precondition(
             sent.last == Data([0x0D]),
             "SSH 终端回车必须只发送单个 CR"
+        )
+        textView.keyDown(with: keyEvent(characters: "\r", keyCode: 76))
+        precondition(sent.count == 2)
+        precondition(
+            sent.last == Data([0x0D]),
+            "Keypad Enter 必须与主键盘 Return 使用相同的会话回车映射"
         )
 
         clipboard = "one\r\ntwo"

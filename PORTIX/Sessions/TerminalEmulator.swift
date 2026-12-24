@@ -97,9 +97,14 @@ final class TerminalEmulator: ObservableObject {
     }
 
     private func feedASCII(_ text: String) {
-        // Swift treats CRLF as one grapheme cluster. Normalize it so CR and LF
-        // are applied as terminal control characters rather than stored as text.
-        let normalized = text.replacingOccurrences(of: "\r\n", with: "\n")
+        // Swift treats CRLF as one grapheme cluster. Collapse any run of CRs
+        // immediately before LF so shells emitting CR-CR-LF cannot leave a
+        // newly-created CRLF cluster to be stored as printable content.
+        let normalized = text.replacingOccurrences(
+            of: "\r+\n",
+            with: "\n",
+            options: .regularExpression
+        )
         for character in normalized {
             switch parserState {
             case .normal:
