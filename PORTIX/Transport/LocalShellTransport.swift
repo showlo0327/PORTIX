@@ -83,6 +83,12 @@ private enum LocalShellProcessEvent: Sendable {
 /// POSIX PTY owner. All descriptor access, process signalling and reaping is
 /// serialized on one utility queue; UI state remains on the MainActor.
 private final class LocalShellProcess: @unchecked Sendable {
+    private enum SandboxOutputContainment {
+        case none
+        case pingDenied
+        case outputBurst
+    }
+
     let queue = DispatchQueue(
         label: "com.portix.local-shell",
         qos: .userInteractive
@@ -99,6 +105,13 @@ private final class LocalShellProcess: @unchecked Sendable {
     private var pendingWriteOffset = 0
     private var isTerminating = false
     private var usesSandboxSignalFallback = false
+    private var burstWindowStartedAt = Date.distantPast
+    private var burstByteCount = 0
+    private var sandboxOutputContainment = SandboxOutputContainment.none
+    private var recentOutputTail = Data()
+    private var suppressedProcessIdentifiers: [pid_t] = []
+    private var pendingPingErrorLine: [UInt8] = []
+    private var discardsPartialPingErrorLine = false
 
     func start(
         configuration: LocalShellConfiguration,
@@ -152,6 +165,10 @@ private final class LocalShellProcess: @unchecked Sendable {
         guard masterDescriptor < 0, processIdentifier == 0 else { return }
         isTerminating = false
         usesSandboxSignalFallback = configuration.disablesJobControl
+        burstWindowStartedAt = .distantPast
+        burstByteCount = 0
+        resetSandboxOutputContainment()
+        recentOutputTail.removeAll(keepingCapacity: false)
         pendingWrite.removeAll(keepingCapacity: false)
         pendingWriteOffset = 0
 
@@ -269,7 +286,9 @@ private final class LocalShellProcess: @unchecked Sendable {
 
     private func readAvailableOutput() {
         var bytes = [UInt8](repeating: 0, count: 16_384)
-        while masterDescriptor >= 0 {
+        var collected = Data()
+        let maximumBytesPerReadEvent = 64 * 1024
+        while masterDescriptor >= 0, collected.count < maximumBytesPerReadEvent {
             let count = bytes.withUnsafeMutableBytes { buffer in
                 Darwin.read(
                     masterDescriptor,
@@ -278,22 +297,177 @@ private final class LocalShellProcess: @unchecked Sendable {
                 )
             }
             if count > 0 {
-                eventSink?(.output(Data(bytes.prefix(count))))
+                collected.append(contentsOf: bytes.prefix(count))
                 continue
             }
             if count == 0 {
                 cancelReadSource()
-                return
+                break
             }
             if errno == EINTR {
                 continue
             }
             if errno == EAGAIN || errno == EWOULDBLOCK {
-                return
+                break
             }
             cancelReadSource()
+            break
+        }
+        if !collected.isEmpty {
+            processOutput(collected)
+        }
+    }
+
+    private func processOutput(_ data: Data) {
+        guard usesSandboxSignalFallback else {
+            eventSink?(.output(data))
             return
         }
+
+        let now = Date()
+        if now.timeIntervalSince(burstWindowStartedAt) >= 1 {
+            if sandboxOutputContainment == .outputBurst,
+               suppressedProcessIdentifiers.contains(where: isProcessAlive) {
+                return
+            }
+            burstWindowStartedAt = now
+            burstByteCount = 0
+            resetSandboxOutputContainment()
+            recentOutputTail.removeAll(keepingCapacity: false)
+        }
+        burstByteCount += data.count
+        recentOutputTail.append(data)
+        if recentOutputTail.count > 512 {
+            recentOutputTail.removeFirst(recentOutputTail.count - 512)
+        }
+
+        let recentText = String(decoding: recentOutputTail, as: UTF8.self)
+        let pingWasDenied = recentText.contains("ping:")
+            && recentText.contains("Operation not permitted")
+        // UTF-8 terminal output is parsed on the main actor. Keep ordinary
+        // large command output working, but stop a runaway producer before it
+        // can build an unbounded main-queue backlog.
+        let outputBurstExceeded = burstByteCount >= 1024 * 1024
+
+        switch sandboxOutputContainment {
+        case .pingDenied:
+            let filtered = filterSandboxPingErrors(from: data)
+            if !filtered.isEmpty {
+                eventSink?(.output(filtered))
+                // Once the denied child is gone, keep non-error lines such as
+                // ping's summary and the Shell prompt, then start a fresh
+                // output budget for the next command.
+                if !suppressedProcessIdentifiers.contains(where: isProcessAlive) {
+                    sandboxOutputContainment = .none
+                    suppressedProcessIdentifiers.removeAll(keepingCapacity: false)
+                    pendingPingErrorLine.removeAll(keepingCapacity: true)
+                    discardsPartialPingErrorLine = false
+                    burstWindowStartedAt = now
+                    burstByteCount = 0
+                    recentOutputTail.removeAll(keepingCapacity: false)
+                }
+            }
+            return
+
+        case .outputBurst:
+            // Keep draining the PTY, but do not queue the foreground child's
+            // remaining output on the main actor. Once the child is reaped its
+            // final chunk contains the Shell prompt and normal output resumes.
+            if !suppressedProcessIdentifiers.contains(where: isProcessAlive) {
+                resetSandboxOutputContainment()
+                burstWindowStartedAt = now
+                burstByteCount = 0
+                recentOutputTail.removeAll(keepingCapacity: false)
+                eventSink?(.output(data))
+            }
+            return
+
+        case .none:
+            break
+        }
+
+        guard pingWasDenied || outputBurstExceeded else {
+            eventSink?(.output(data))
+            return
+        }
+
+        let notice: String
+        if pingWasDenied {
+            suppressedProcessIdentifiers = childProcessIdentifiers()
+            sandboxOutputContainment = .pingDenied
+            // The triggering chunk is dropped because it contains the first
+            // salvo of errors. Its final partial line must be discarded too,
+            // otherwise the remainder could look like ordinary output.
+            if let lastByte = data.last, lastByte != 0x0A {
+                discardsPartialPingErrorLine = true
+            }
+            notice = "[PORTIX] ping 需要 ICMP 原始套接字，但当前运行环境拒绝该操作；已停止当前命令。\r\n"
+        } else {
+            suppressedProcessIdentifiers = childProcessIdentifiers()
+            sandboxOutputContainment = .outputBurst
+            notice = "[PORTIX] 命令输出过快，已停止当前命令以避免终端无响应。\r\n"
+        }
+        interruptChildProcesses()
+        eventSink?(.output(Data(notice.utf8)))
+    }
+
+    private func resetSandboxOutputContainment() {
+        sandboxOutputContainment = .none
+        suppressedProcessIdentifiers.removeAll(keepingCapacity: false)
+        pendingPingErrorLine.removeAll(keepingCapacity: true)
+        discardsPartialPingErrorLine = false
+    }
+
+    /// ping retries its denied raw socket continuously. Drop only its repeated
+    /// permission-error lines while the interrupted process drains; the zsh
+    /// prompt, command statistics and all unrelated output are still delivered.
+    private func filterSandboxPingErrors(from data: Data) -> Data {
+        var output = Data()
+        var index = data.startIndex
+
+        if discardsPartialPingErrorLine {
+            guard let newline = data[index...].firstIndex(of: 0x0A) else {
+                return output
+            }
+            discardsPartialPingErrorLine = false
+            index = data.index(after: newline)
+        }
+
+        while index < data.endIndex {
+            let byte = data[index]
+            index = data.index(after: index)
+            if byte == 0x0A {
+                let line = String(decoding: pendingPingErrorLine, as: UTF8.self)
+                if !isSandboxPingErrorLine(line) {
+                    output.append(contentsOf: pendingPingErrorLine)
+                    output.append(0x0A)
+                }
+                pendingPingErrorLine.removeAll(keepingCapacity: true)
+            } else {
+                pendingPingErrorLine.append(byte)
+                if !isPossibleSandboxPingErrorPrefix(pendingPingErrorLine) {
+                    output.append(contentsOf: pendingPingErrorLine)
+                    pendingPingErrorLine.removeAll(keepingCapacity: true)
+                }
+            }
+        }
+        return output
+    }
+
+    private func isSandboxPingErrorLine(_ line: String) -> Bool {
+        line.contains("Operation not permitted") || line.hasPrefix("ping:")
+    }
+
+    private func isPossibleSandboxPingErrorPrefix(_ bytes: [UInt8]) -> Bool {
+        let prefix = String(decoding: bytes, as: UTF8.self)
+        return "ping:".hasPrefix(prefix)
+            || prefix.hasPrefix("ping:")
+            || "Operation not permitted".hasPrefix(prefix)
+            || prefix.hasPrefix("Operation not permitted")
+    }
+
+    private func isProcessAlive(_ processIdentifier: pid_t) -> Bool {
+        Darwin.kill(processIdentifier, 0) == 0 || errno == EPERM
     }
 
     private func drainPendingWrites() {
@@ -362,6 +536,12 @@ private final class LocalShellProcess: @unchecked Sendable {
     /// shell's direct foreground children while keeping the Shell alive.
     private func interruptChildProcesses() {
         let children = childProcessIdentifiers()
+        // In sandbox compatibility mode zsh runs without job control, so the
+        // Shell and its direct children share one process group. zsh ignores
+        // SIGINT in interactive mode while the foreground child can handle it.
+        if processIdentifier > 0 {
+            _ = Darwin.kill(-processIdentifier, SIGINT)
+        }
         guard !children.isEmpty else { return }
         for pid in children {
             _ = Darwin.kill(pid, SIGINT)

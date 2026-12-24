@@ -307,6 +307,86 @@ struct PORTIXLocalShellTests {
         ))
         let interrupted = await probe.waitOutput("SANDBOX_CTRL_C_OK", timeout: 5)
         precondition(interrupted, "沙盒兼容模式必须仍能通过 Ctrl+C 中断前台进程")
+
+        let promptBeforeFlood = probe.emulator.screenText
+            .components(separatedBy: "\n")
+            .last?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        precondition(promptBeforeFlood?.isEmpty == false)
+
+        probe.transport.send(Data(
+            "yes 'ping: sendto: Operation not permitted' | head -n 100000\n".utf8
+        ))
+        let floodContained = await probe.waitOutput(
+            "[PORTIX] ping 需要 ICMP 原始套接字",
+            timeout: 5
+        )
+        precondition(floodContained, "沙盒 ping 权限错误必须被识别并阻止刷屏")
+        let noticeData = Data("[PORTIX] ping 需要 ICMP 原始套接字".utf8)
+        let noticeRange = probe.output.range(of: noticeData)
+        precondition(noticeRange != nil)
+        let noticeEnd = probe.output[noticeRange!.upperBound...]
+            .firstIndex(of: 0x0A)
+            .map { probe.output.index(after: $0) }
+            ?? probe.output.endIndex
+        let afterNotice = probe.output[noticeEnd...]
+        precondition(
+            afterNotice.range(of: Data("Operation not permitted".utf8)) == nil,
+            "触发保护后不得继续把 ping 的重复权限错误送到界面"
+        )
+        let promptReturned = await probe.wait {
+            probe.emulator.screenText
+                .components(separatedBy: "\n")
+                .last?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                == promptBeforeFlood
+        }
+        precondition(promptReturned, "停止输出洪峰后应立即恢复 Shell 提示符")
+        probe.transport.send(Data(
+            "printf 'FLOOD_%s_OK\\n' RECOVERED\n".utf8
+        ))
+        let recovered = await probe.waitOutput("FLOOD_RECOVERED_OK", timeout: 5)
+        precondition(recovered, "输出洪峰中断后 Shell 应继续保持可用")
+        let finalPromptReturned = await probe.wait {
+            probe.emulator.screenText
+                .components(separatedBy: "\n")
+                .last?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                == promptBeforeFlood
+        }
+        precondition(finalPromptReturned, "中断后的新命令应正常执行完毕并返回提示符")
+
+        probe.transport.send(Data(
+            "yes FLOOD_LINE | head -n 100000\n".utf8
+        ))
+        let genericBurstContained = await probe.waitOutput(
+            "[PORTIX] 命令输出过快",
+            timeout: 10
+        )
+        precondition(
+            genericBurstContained,
+            "持续高速输出也必须被限制，不能压垮界面（已转发 \(probe.output.count) 字节）"
+        )
+        let genericNoticeData = Data("[PORTIX] 命令输出过快".utf8)
+        let genericNoticeRange = probe.output.range(of: genericNoticeData)
+        precondition(genericNoticeRange != nil)
+        let genericNoticeEnd = probe.output[genericNoticeRange!.upperBound...]
+            .firstIndex(of: 0x0A)
+            .map { probe.output.index(after: $0) }
+            ?? probe.output.endIndex
+        let outputAfterBurstNotice = probe.output.count - genericNoticeEnd
+        precondition(
+            outputAfterBurstNotice < 128 * 1024,
+            "停止高速子进程后只允许有限的尾部输出进入界面"
+        )
+        probe.transport.send(Data(
+            "printf 'BURST_%s_OK\\n' RECOVERED\n".utf8
+        ))
+        let recoveredAfterBurst = await probe.waitOutput(
+            "BURST_RECOVERED_OK",
+            timeout: 5
+        )
+        precondition(recoveredAfterBurst, "高速输出保护后 Shell 必须继续可用")
     }
 
     @MainActor
