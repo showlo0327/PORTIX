@@ -9,6 +9,7 @@ struct UnifiedDeviceSidebarContent: View {
     @State private var deviceEditor: DeviceEditorContext?
     @State private var sshEditor: SSHHostEditorContext?
     @State private var groupEditor: UnifiedGroupEditorContext?
+    @State private var connectionInfo: UnifiedConnectionInfoContext?
     @State private var deleteConfirmation: UnifiedDeleteConfirmation?
     @State private var draggedGroupID: String?
     @State private var dropTargetGroupID: String?
@@ -35,6 +36,13 @@ struct UnifiedDeviceSidebarContent: View {
         }
         .sheet(item: $groupEditor) { context in
             UnifiedGroupEditorView(model: model, context: context)
+        }
+        .sheet(item: $connectionInfo) { context in
+            DeviceConnectionInfoView(
+                model: model,
+                sshManager: sshManager,
+                context: context
+            )
         }
         .alert(item: $deleteConfirmation) { confirmation in
             deleteAlert(confirmation)
@@ -386,12 +394,8 @@ struct UnifiedDeviceSidebarContent: View {
 
     @ViewBuilder
     private func bluetoothContextMenu(_ device: DeviceRecord) -> some View {
-        Text("设备：\(device.name)")
-        Text("地址：\(device.address)")
-        Text("状态：\(connectionStatusText(for: bluetoothState(for: device)))")
-        Text("分组：\(unifiedGroupName(bluetoothGroupID: device.groupID))")
-        if !device.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            Text("备注：\(device.notes.trimmingCharacters(in: .whitespacesAndNewlines))")
+        Button("设备连接信息") {
+            connectionInfo = .bluetooth(device.address)
         }
         Divider()
         Button("连接") {
@@ -474,14 +478,8 @@ struct UnifiedDeviceSidebarContent: View {
 
     @ViewBuilder
     private func sshContextMenu(_ host: SSHHostRecord) -> some View {
-        Text("主机：\(host.name)")
-        Text("连接：\(host.username)@\(host.host):\(host.port)")
-        Text(
-            "状态：\(host.isEnabled ? connectionStatusText(for: sshConnectionState(for: host)) : "已停用")"
-        )
-        Text("分组：\(unifiedGroupName(sshGroupID: host.groupID))")
-        if !host.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            Text("备注：\(host.notes.trimmingCharacters(in: .whitespacesAndNewlines))")
+        Button("设备连接信息") {
+            connectionInfo = .ssh(host.id)
         }
         Divider()
         Button("连接") {
@@ -574,36 +572,6 @@ struct UnifiedDeviceSidebarContent: View {
 
     private func sshConnectionState(for host: SSHHostRecord) -> TerminalConnectionState {
         model.sshConnectionState(forHostID: host.id) ?? .disconnected
-    }
-
-    private func connectionStatusText(for state: TerminalConnectionState) -> String {
-        switch state {
-        case .disconnected: return "未连接"
-        case .connecting: return "正在连接"
-        case .connected: return "已连接"
-        case .disconnecting: return "正在断开"
-        case .failed: return "连接失败"
-        }
-    }
-
-    private func unifiedGroupName(bluetoothGroupID: UUID?) -> String {
-        guard let bluetoothGroupID,
-              let group = model.unifiedDeviceGroups.first(where: {
-                  $0.bluetoothGroupID == bluetoothGroupID
-              }) else {
-            return "未分组"
-        }
-        return group.name
-    }
-
-    private func unifiedGroupName(sshGroupID: UUID?) -> String {
-        guard let sshGroupID,
-              let group = model.unifiedDeviceGroups.first(where: {
-                  $0.sshGroupID == sshGroupID
-              }) else {
-            return "未分组"
-        }
-        return group.name
     }
 
     private func deleteAlert(_ confirmation: UnifiedDeleteConfirmation) -> Alert {
@@ -1002,6 +970,267 @@ private struct UnifiedDeviceDropDelegate: DropDelegate {
         self.draggedDevice = nil
         dropTargetID = nil
         return true
+    }
+}
+
+private enum UnifiedConnectionInfoContext: Identifiable {
+    case bluetooth(String)
+    case ssh(UUID)
+
+    var id: String {
+        switch self {
+        case .bluetooth(let address):
+            return "bluetooth:\(address)"
+        case .ssh(let id):
+            return "ssh:\(id.uuidString)"
+        }
+    }
+}
+
+private struct DeviceConnectionInfoView: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject var model: AppModel
+    @ObservedObject var sshManager: SSHHostManagementModel
+    let context: UnifiedConnectionInfoContext
+
+    @State private var passwordSaved: Bool?
+    @State private var passwordStatusChecked = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            header
+            PortixDivider()
+            details
+            HStack {
+                Spacer()
+                PortixPrimaryButton(
+                    title: "关闭",
+                    systemImage: "checkmark"
+                ) {
+                    dismiss()
+                }
+            }
+        }
+        .padding(24)
+        .frame(width: 460, alignment: .leading)
+        .background(PortixColors.canvas)
+        .onAppear {
+            if case .ssh(let id) = context {
+                passwordSaved = sshManager.credentialStatus(for: id)
+                passwordStatusChecked = true
+            }
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: PortixSpacing.x3) {
+            Image(systemName: iconName)
+                .font(.system(size: 18, weight: .medium))
+                .symbolRenderingMode(.monochrome)
+                .foregroundStyle(PortixColors.accentForeground)
+                .frame(width: 38, height: 38)
+                .background(
+                    PortixColors.activeBackground,
+                    in: RoundedRectangle(
+                        cornerRadius: PortixRadius.control,
+                        style: .continuous
+                    )
+                )
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(deviceName)
+                    .font(PortixTypography.sheetTitle)
+                    .foregroundStyle(PortixColors.textPrimary)
+                    .lineLimit(1)
+                HStack(spacing: PortixSpacing.x2) {
+                    Text("设备连接信息")
+                        .font(PortixTypography.caption)
+                        .foregroundStyle(PortixColors.textSecondary)
+                    if let protocolKind {
+                        PortixProtocolBadge(kind: protocolKind)
+                    }
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private var details: some View {
+        switch context {
+        case .bluetooth(let address):
+            if let device = model.devices.first(where: { $0.address == address }) {
+                Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 11) {
+                    ConnectionInfoRow(label: "连接协议", value: "蓝牙 SPP")
+                    ConnectionInfoRow(label: "蓝牙地址", value: device.address, monospaced: true)
+                    ConnectionInfoRow(
+                        label: "所属分组",
+                        value: unifiedGroupName(bluetoothGroupID: device.groupID)
+                    )
+                    ConnectionInfoRow(
+                        label: "连接状态",
+                        value: connectionStatusText(
+                            model.activeSession?.deviceAddress == device.address
+                                ? model.activeSession?.transportState ?? .disconnected
+                                : .disconnected
+                        )
+                    )
+                    ConnectionInfoRow(
+                        label: "收藏状态",
+                        value: device.isFavorite ? "已收藏" : "未收藏"
+                    )
+                    ConnectionInfoRow(
+                        label: "记住密码",
+                        value: "不适用（由 macOS 蓝牙配对管理）"
+                    )
+                    ConnectionInfoRow(
+                        label: "备注",
+                        value: displayNotes(device.notes)
+                    )
+                }
+            } else {
+                unavailableState
+            }
+
+        case .ssh(let id):
+            if let host = sshManager.host(id: id) {
+                Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 11) {
+                    ConnectionInfoRow(label: "连接协议", value: "SSH")
+                    ConnectionInfoRow(label: "主机地址", value: host.host, monospaced: true)
+                    ConnectionInfoRow(label: "端口", value: String(host.port), monospaced: true)
+                    ConnectionInfoRow(label: "用户名", value: host.username, monospaced: true)
+                    ConnectionInfoRow(
+                        label: "所属分组",
+                        value: unifiedGroupName(sshGroupID: host.groupID)
+                    )
+                    ConnectionInfoRow(
+                        label: "连接状态",
+                        value: host.isEnabled
+                            ? connectionStatusText(
+                                model.sshConnectionState(forHostID: host.id) ?? .disconnected
+                            )
+                            : "已停用"
+                    )
+                    ConnectionInfoRow(
+                        label: "启用状态",
+                        value: host.isEnabled ? "已启用" : "已停用"
+                    )
+                    ConnectionInfoRow(
+                        label: "收藏状态",
+                        value: host.isFavorite ? "已收藏" : "未收藏"
+                    )
+                    ConnectionInfoRow(
+                        label: "记住密码",
+                        value: passwordStatusText
+                    )
+                    ConnectionInfoRow(
+                        label: "备注",
+                        value: displayNotes(host.notes)
+                    )
+                }
+            } else {
+                unavailableState
+            }
+        }
+    }
+
+    private var unavailableState: some View {
+        PortixStatusText(
+            text: "设备记录已不存在",
+            tone: .error,
+            systemImage: "exclamationmark.triangle.fill"
+        )
+    }
+
+    private var deviceName: String {
+        switch context {
+        case .bluetooth(let address):
+            return model.devices.first(where: { $0.address == address })?.name ?? "蓝牙设备"
+        case .ssh(let id):
+            return sshManager.host(id: id)?.name ?? "SSH 主机"
+        }
+    }
+
+    private var iconName: String {
+        switch context {
+        case .bluetooth: return "wave.3.right.circle.fill"
+        case .ssh: return "network"
+        }
+    }
+
+    private var protocolKind: PortixProtocolKind? {
+        switch context {
+        case .bluetooth: return .bluetooth
+        case .ssh: return .ssh
+        }
+    }
+
+    private var passwordStatusText: String {
+        guard passwordStatusChecked else { return "正在检查…" }
+        switch passwordSaved {
+        case .some(true): return "是（保存在 PORTIX 密码库）"
+        case .some(false): return "否（未保存密码）"
+        case .none: return "暂时无法读取"
+        }
+    }
+
+    private func connectionStatusText(_ state: TerminalConnectionState) -> String {
+        switch state {
+        case .disconnected: return "未连接"
+        case .connecting: return "正在连接"
+        case .connected: return "已连接"
+        case .disconnecting: return "正在断开"
+        case .failed: return "连接失败"
+        }
+    }
+
+    private func unifiedGroupName(bluetoothGroupID: UUID?) -> String {
+        guard let bluetoothGroupID,
+              let group = model.unifiedDeviceGroups.first(where: {
+                  $0.bluetoothGroupID == bluetoothGroupID
+              }) else {
+            return "未分组"
+        }
+        return group.name
+    }
+
+    private func unifiedGroupName(sshGroupID: UUID?) -> String {
+        guard let sshGroupID,
+              let group = model.unifiedDeviceGroups.first(where: {
+                  $0.sshGroupID == sshGroupID
+              }) else {
+            return "未分组"
+        }
+        return group.name
+    }
+
+    private func displayNotes(_ notes: String) -> String {
+        let trimmed = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "无" : trimmed
+    }
+}
+
+private struct ConnectionInfoRow: View {
+    let label: String
+    let value: String
+    var monospaced = false
+
+    var body: some View {
+        GridRow(alignment: .firstTextBaseline) {
+            Text(label)
+                .font(PortixTypography.caption)
+                .foregroundStyle(PortixColors.textSecondary)
+                .frame(width: 82, alignment: .leading)
+            Text(value)
+                .font(
+                    monospaced
+                        ? PortixTypography.monospacedUI
+                        : PortixTypography.primary
+                )
+                .foregroundStyle(PortixColors.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+        }
     }
 }
 
