@@ -3,22 +3,12 @@ import SwiftUI
 
 struct DeviceSidebar: View {
     @EnvironmentObject private var model: AppModel
-    @State private var deviceEditor: DeviceEditorContext?
 
     var body: some View {
-        VStack(spacing: 0) {
-            brandHeader
-            Divider()
-
-            List(selection: $model.selectedDeviceAddress) {
-                commonDevicesSection
-            }
-            .listStyle(.sidebar)
-        }
-        .sheet(item: $deviceEditor) { context in
-            DeviceEditorView(context: context)
-                .environmentObject(model)
-        }
+        UnifiedDeviceSidebarContent(
+            model: model,
+            sshManager: model.sshHostManager
+        )
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 AddConnectionToolbarButton()
@@ -26,86 +16,24 @@ struct DeviceSidebar: View {
             }
         }
     }
+}
 
-    private var brandHeader: some View {
-        HStack(spacing: BCSpace.x2) {
-            Image(nsImage: NSApp.applicationIconImage)
-                .resizable()
-                .interpolation(.high)
-                .frame(width: 22, height: 22)
-
-            VStack(alignment: .leading, spacing: 0) {
-                Text("PORTIX")
-                    .font(BCFont.brandTitle)
-                    .foregroundStyle(BCColor.primaryText)
-                    .accessibilityAddTraits(.isHeader)
-                Text("Professional Network Terminal")
-                    .font(BCFont.brandSubtitle)
-                    .foregroundStyle(BCColor.secondaryText)
-                    .lineLimit(1)
-            }
-
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, BCSpace.x3)
-        .padding(.top, 14)
-        .padding(.bottom, 10)
+private struct SSHDeleteConfirmation: Identifiable {
+    enum Kind {
+        case host(SSHHostRecord)
+        case group(SSHHostGroupRecord)
     }
 
-    private var commonDevicesSection: some View {
-        Section {
-            if sortedFavoriteDevices.isEmpty {
-                Text("暂无常用设备。点击左上角“+”连接蓝牙适配器。")
-                    .font(BCFont.caption)
-                    .foregroundStyle(BCColor.secondaryText)
-                    .padding(.vertical, 6)
-            } else {
-                deviceList(sortedFavoriteDevices)
-            }
-        } header: {
-            BCSectionHeader(title: "常用设备", systemImage: "star.fill")
-                .textCase(nil)
-        }
+    let id = UUID()
+    let kind: Kind
+
+    init(host: SSHHostRecord) {
+        kind = .host(host)
     }
 
-    @ViewBuilder
-    private func deviceList(_ devices: [DeviceRecord]) -> some View {
-        ForEach(devices) { device in
-            DeviceRow(device: device)
-                .tag(device.address)
-                .contextMenu {
-                    Button("连接") {
-                        model.selectedDeviceAddress = device.address
-                        model.connectSelected()
-                    }
-                    Button("编辑") {
-                        deviceEditor = DeviceEditorContext(mode: .edit(device))
-                    }
-                    Divider()
-                    Button("删除", role: .destructive) {
-                        model.deleteDevice(address: device.address)
-                    }
-                }
-        }
+    init(group: SSHHostGroupRecord) {
+        kind = .group(group)
     }
-
-    private var sortedFavoriteDevices: [DeviceRecord] {
-        model.favoriteDevices.sorted(by: recencySort)
-    }
-
-    private func recencySort(_ lhs: DeviceRecord, _ rhs: DeviceRecord) -> Bool {
-        switch (lhs.lastConnectedAt, rhs.lastConnectedAt) {
-        case let (left?, right?) where left != right:
-            return left > right
-        case (nil, _?):
-            return false
-        case (_?, nil):
-            return true
-        default:
-            return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
-        }
-    }
-
 }
 
 private struct DeviceRow: View {

@@ -1,11 +1,18 @@
 import Foundation
 
-struct TerminalInputConfiguration: Equatable {
+struct TerminalInputConfiguration: Equatable, Sendable {
     var returnSequence: Data
     var backspaceByte: UInt8
 
     static let console = TerminalInputConfiguration(
         returnSequence: Data([0x0D, 0x0A]),
+        backspaceByte: 0x7F
+    )
+
+    /// SSH PTY input uses a single CR. Remote line discipline maps it to NL
+    /// and produces the terminal echo/newline behavior itself.
+    static let ssh = TerminalInputConfiguration(
+        returnSequence: Data([0x0D]),
         backspaceByte: 0x7F
     )
 }

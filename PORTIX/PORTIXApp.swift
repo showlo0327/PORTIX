@@ -3,7 +3,7 @@ import SwiftUI
 
 @main
 struct PORTIXApp: App {
-    @StateObject private var model = AppModel()
+    @StateObject private var coordinator = AppCoordinator()
 
     init() {
         switch ProcessInfo.processInfo.environment["PORTIX_APPEARANCE"] {
@@ -18,13 +18,14 @@ struct PORTIXApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ContentView()
-                .environmentObject(model)
+            AppRootView()
+                .environmentObject(coordinator)
+                .environmentObject(coordinator.vaultSession)
                 .frame(minWidth: 980, minHeight: 620)
                 .onReceive(NotificationCenter.default.publisher(
                     for: NSApplication.willTerminateNotification
                 )) { _ in
-                    model.shutdown()
+                    coordinator.shutdown()
                 }
         }
         .defaultSize(width: 1_280, height: 800)
@@ -32,7 +33,7 @@ struct PORTIXApp: App {
             CommandGroup(replacing: .appInfo) {
                 Button("关于 PORTIX") {
                     let credits = NSAttributedString(
-                        string: "Professional Network Terminal",
+                        string: "Super powered by 关耳同学 · Professional Network Terminal",
                         attributes: [
                             .font: NSFont.systemFont(ofSize: 13, weight: .medium),
                             .foregroundColor: NSColor.secondaryLabelColor
@@ -42,39 +43,63 @@ struct PORTIXApp: App {
                         .applicationName: "PORTIX",
                         .applicationVersion: Bundle.main.object(
                             forInfoDictionaryKey: "CFBundleShortVersionString"
-                        ) as? String ?? "1.3.0",
+                        ) as? String ?? "1.5.0",
                         .credits: credits
                     ])
                 }
             }
             CommandMenu("连接") {
-                Button("连接所选设备") { model.connectSelected() }
+                Button("连接所选设备") {
+                    coordinator.appModel?.connectSelected()
+                }
                     .keyboardShortcut(.return, modifiers: [.command])
-                Button("断开") { model.disconnectActive() }
+                    .disabled(
+                        coordinator.appModel == nil
+                            || coordinator.appModel?.sidebarMode != .bluetooth
+                    )
+                Button("断开") {
+                    coordinator.appModel?.disconnectActive()
+                }
                     .keyboardShortcut(".", modifiers: [.command, .shift])
-                Button("重新连接") { model.reconnectActive() }
+                    .disabled(coordinator.appModel == nil)
+                Button("重新连接") {
+                    coordinator.appModel?.reconnectActive()
+                }
                     .keyboardShortcut("r", modifiers: [.command, .shift])
+                    .disabled(coordinator.appModel == nil)
             }
             CommandMenu("终端") {
                 Button("查找…") {
-                    model.terminalFindRequestID += 1
+                    coordinator.appModel?.terminalFindRequestID += 1
                 }
                 .keyboardShortcut("f", modifiers: [.command])
-                Button("清屏") { model.activeSession?.clearTerminal() }
+                .disabled(coordinator.appModel == nil)
+                Button("清屏") {
+                    coordinator.appModel?.activeSession?.clearTerminal()
+                }
                     .keyboardShortcut("k", modifiers: .command)
-                Button("复制全部") { model.activeSession?.terminal.copyAllToPasteboard() }
+                .disabled(coordinator.appModel == nil)
+                Button("复制全部") {
+                    coordinator.appModel?.activeSession?.terminal.copyAllToPasteboard()
+                }
                     .keyboardShortcut("c", modifiers: [.command, .shift])
-                Button("开始 / 停止日志") { model.toggleLoggingForActiveSession() }
+                .disabled(coordinator.appModel == nil)
+                Button("开始 / 停止日志") {
+                    coordinator.appModel?.toggleLoggingForActiveSession()
+                }
                     .keyboardShortcut("l", modifiers: [.command])
+                .disabled(coordinator.appModel == nil)
                 Button("会话日志设置…") {
-                    model.isLogSettingsPresented = true
+                    coordinator.appModel?.isLogSettingsPresented = true
                 }
                 .keyboardShortcut("l", modifiers: [.command, .option])
+                .disabled(coordinator.appModel == nil)
                 Button("历史日志…") {
-                    model.refreshLogHistory()
-                    model.isLogHistoryPresented = true
+                    coordinator.appModel?.refreshLogHistory()
+                    coordinator.appModel?.isLogHistoryPresented = true
                 }
                 .keyboardShortcut("h", modifiers: [.command, .shift])
+                .disabled(coordinator.appModel == nil)
             }
         }
     }

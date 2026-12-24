@@ -8,7 +8,7 @@ final class TerminalSession: ObservableObject, Identifiable {
 
     @Published var title: String
     @Published var inputText = ""
-    @Published private(set) var connectionState: SPPConnectionState = .disconnected
+    @Published private(set) var transportState: TerminalConnectionState = .disconnected
     @Published private(set) var deviceAddress: String?
     @Published private(set) var deviceName = "未连接设备"
     @Published private(set) var rxBytes = 0
@@ -18,63 +18,75 @@ final class TerminalSession: ObservableObject, Identifiable {
 
     var onConnected: ((String, String) -> Void)?
     var onStateChanged: ((SPPConnectionState) -> Void)?
+    var onTransportStateChanged: ((TerminalConnectionState) -> Void)?
 
-    private let transport: ConsoleTransport
-    private var lastPeer: BluetoothPeer?
+    private let transport: any TerminalTransport
     private var logDeviceName = "未连接设备"
     private var logDeviceAddress = "未连接"
 
-    init(title: String = "新终端", transport: ConsoleTransport = BluetoothSPPTransport()) {
+    convenience init(title: String = "新终端") {
+        self.init(title: title, transport: BluetoothTerminalTransportAdapter())
+    }
+
+    init(title: String = "新终端", transport: any TerminalTransport) {
         self.title = title
         self.transport = transport
         transport.eventHandler = { [weak self] event in
-            DispatchQueue.main.async {
-                self?.handle(event)
-            }
+            self?.handle(event)
         }
+    }
+
+    var capabilities: TerminalTransportCapabilities {
+        transport.capabilities
+    }
+
+    var inputConfiguration: TerminalInputConfiguration {
+        capabilities.inputConfiguration
+    }
+
+    /// Temporary presentation bridge for the existing Bluetooth UI. New UI
+    /// code should consume `transportState`; this mapping will be removed when
+    /// the shared presentation is connected in later integration stages.
+    var connectionState: SPPConnectionState {
+        Self.bluetoothCompatibilityState(for: transportState)
     }
 
     func connect(to peer: BluetoothPeer) {
-        guard !connectionState.isBusy, !connectionState.isConnected else { return }
-        lastPeer = peer
-        deviceAddress = peer.address
-        deviceName = peer.name
-        title = peer.name
+        connect(to: .bluetoothSPP(address: peer.address, name: peer.name))
+    }
+
+    func connect(to request: TerminalConnectionRequest) {
+        guard !transportState.isBusy, !transportState.isConnected else { return }
+        prepareIdentity(for: request)
         lastError = nil
-        logDeviceName = peer.name
-        logDeviceAddress = peer.address
-        transport.connect(to: .bluetoothSPP(address: peer.address, name: peer.name))
+        transport.connect(to: request)
     }
 
     func reconnect() {
-        guard let lastPeer else {
+        guard transport.canReconnect else {
             lastError = "当前标签页没有可重连的历史设备。"
             return
         }
-        if connectionState.isConnected || connectionState.isBusy {
-            disconnect()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
-                self?.transport.connect(to: .bluetoothSPP(
-                    address: lastPeer.address,
-                    name: lastPeer.name
-                ))
-            }
-        } else {
-            connect(to: lastPeer)
-        }
+        transport.reconnect()
     }
 
     func disconnect() {
         transport.disconnect()
     }
 
+    func resize(columns: Int, rows: Int) {
+        guard capabilities.supportsResize, columns > 0, rows > 0 else { return }
+        transport.resize(columns: columns, rows: rows)
+    }
+
     func sendInput() {
         let command = inputText
-        guard connectionState.isConnected else {
-            lastError = "RFCOMM 通道尚未打开，无法发送命令。"
+        guard transportState.isConnected else {
+            lastError = inactiveCommandMessage
             return
         }
-        let data = Data((command + "\r\n").utf8)
+        let terminator = String(decoding: inputConfiguration.returnSequence, as: UTF8.self)
+        let data = Data((command + terminator).utf8)
         if sendTerminalInput(data) {
             inputText = ""
         }
@@ -92,12 +104,12 @@ final class TerminalSession: ObservableObject, Identifiable {
     }
 
     private func enqueueTX(_ data: Data) -> Bool {
-        guard connectionState.isConnected else {
-            lastError = "RFCOMM 通道尚未打开，无法发送数据。"
+        guard transportState.isConnected else {
+            lastError = inactiveSendMessage
             return false
         }
         guard transport.send(data) else {
-            lastError = "RFCOMM 写入请求失败。"
+            lastError = writeRequestFailureMessage
             return false
         }
         logger.recordInput(data)
@@ -133,22 +145,60 @@ final class TerminalSession: ObservableObject, Identifiable {
         scrollState = scrollState == .paused ? .following : .paused
     }
 
-    var canReconnect: Bool { lastPeer != nil }
-    var canSend: Bool { connectionState.isConnected }
+    var canReconnect: Bool { transport.canReconnect }
+    var canSend: Bool { transportState.isConnected }
 
-    private func handle(_ event: TransportEvent) {
+    private var inactiveCommandMessage: String {
+        switch capabilities.kind {
+        case .bluetooth:
+            return "RFCOMM 通道尚未打开，无法发送命令。"
+        case .ssh:
+            return "SSH 通道尚未连接，无法发送命令。"
+        }
+    }
+
+    private var inactiveSendMessage: String {
+        switch capabilities.kind {
+        case .bluetooth:
+            return "RFCOMM 通道尚未打开，无法发送数据。"
+        case .ssh:
+            return "SSH 通道尚未连接，无法发送数据。"
+        }
+    }
+
+    private var writeRequestFailureMessage: String {
+        switch capabilities.kind {
+        case .bluetooth:
+            return "RFCOMM 写入请求失败。"
+        case .ssh:
+            return "SSH 写入请求失败。"
+        }
+    }
+
+    private func prepareIdentity(for request: TerminalConnectionRequest) {
+        let displayName = request.displayName
+        let identifier = request.logIdentifier
+        deviceAddress = identifier
+        deviceName = displayName
+        title = displayName
+        logDeviceName = displayName
+        logDeviceAddress = identifier
+    }
+
+    private func handle(_ event: TerminalTransportEvent) {
         switch event {
         case .stateChanged(let state):
-            connectionState = state
-            if case .connected = state {
+            transportState = state
+            if case .connected(let info) = state {
                 lastError = nil
-                if let address = deviceAddress {
+                if info.kind == .bluetooth, let address = deviceAddress {
                     onConnected?(address, deviceName)
                 }
-            } else if case .failed(let message) = state {
-                lastError = message
+            } else if case .failed(let failure) = state {
+                lastError = failure.message
             }
-            onStateChanged?(state)
+            onStateChanged?(connectionState)
+            onTransportStateChanged?(state)
 
         case .received(let data, let timestamp):
             guard !data.isEmpty else { return }
@@ -159,6 +209,9 @@ final class TerminalSession: ObservableObject, Identifiable {
         case .sent(let data, _):
             guard !data.isEmpty else { return }
             txBytes += data.count
+
+        case .error(let failure):
+            lastError = failure.message
         }
     }
 
@@ -167,5 +220,39 @@ final class TerminalSession: ObservableObject, Identifiable {
             return (deviceName, address)
         }
         return (logDeviceName, logDeviceAddress)
+    }
+
+    private static func bluetoothCompatibilityState(
+        for state: TerminalConnectionState
+    ) -> SPPConnectionState {
+        switch state {
+        case .disconnected:
+            return .disconnected
+        case .connecting(let progress):
+            let detail = progress.detail
+            switch progress {
+            case .discoveringServices:
+                return .resolvingSDP
+            case .openingChannel:
+                return .openingRFCOMM(
+                    channelID: UInt8(clamping: detail.channelIdentifier ?? 0),
+                    compatibilityFallback: detail.usesCompatibilityFallback
+                )
+            case .establishingConnection, .authenticating, .openingShell:
+                // Compatibility bridge only. The existing Bluetooth-only views
+                // do not yet consume transport-neutral progress directly.
+                return .resolvingSDP
+            }
+        case .connected(let info):
+            return .connected(
+                channelID: UInt8(clamping: info.channelIdentifier ?? 0),
+                mtu: info.mtu ?? 0,
+                compatibilityFallback: info.usesCompatibilityFallback
+            )
+        case .disconnecting:
+            return .disconnecting
+        case .failed(let failure):
+            return .failed(failure.message)
+        }
     }
 }

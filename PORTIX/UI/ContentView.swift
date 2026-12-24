@@ -36,7 +36,18 @@ struct ContentView: View {
                 .environmentObject(model)
         }
         .sheet(isPresented: $model.isRemoteConnectionPresented) {
-            RemoteConnectionView()
+            SSHHostEditorView(
+                manager: model.sshHostManager,
+                context: SSHHostEditorContext(mode: .add)
+            )
+        }
+        .sheet(item: $model.sshOneTimePasswordPrompt) { prompt in
+            SSHOneTimePasswordPromptView(prompt: prompt)
+                .environmentObject(model)
+        }
+        .sheet(item: $model.sshHostKeyPrompt) { prompt in
+            SSHHostKeyPromptView(prompt: prompt)
+                .environmentObject(model)
         }
         .sheet(item: pairingBinding) { request in
             PairingPromptView(request: request, browser: model.browser)
@@ -50,7 +61,14 @@ struct ContentView: View {
 
     @ViewBuilder
     private var detailView: some View {
-        if let session = model.activeSession {
+        if model.sidebarMode == .ssh {
+            SSHHostDetailView(
+                manager: model.sshHostManager,
+                connect: { host in
+                    model.requestSSHConnection(to: host)
+                }
+            )
+        } else if let session = model.activeSession {
             TerminalWorkspaceView(session: session)
                 .id(session.id)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

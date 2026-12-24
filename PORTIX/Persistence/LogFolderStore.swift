@@ -29,7 +29,7 @@ struct LogFolderStore {
                     return defaultURL
                 }
                 if isStale {
-                    save(resolved)
+                    try? save(resolved)
                 }
                 return resolved
             }
@@ -46,8 +46,7 @@ struct LogFolderStore {
         return defaultURL
     }
 
-    func save(_ url: URL) {
-        defaults.set(url.path, forKey: Self.pathKey)
+    func save(_ url: URL) throws {
         let scopedAccess = url.startAccessingSecurityScopedResource()
         defer {
             if scopedAccess {
@@ -61,8 +60,15 @@ struct LogFolderStore {
                 relativeTo: nil
             )
             defaults.set(bookmark, forKey: Self.bookmarkKey)
+            defaults.set(url.path, forKey: Self.pathKey)
         } catch {
+            if scopedAccess {
+                throw error
+            }
+            // Non-sandboxed local builds can access the selected directory
+            // directly even when a security-scoped bookmark is unavailable.
             defaults.removeObject(forKey: Self.bookmarkKey)
+            defaults.set(url.path, forKey: Self.pathKey)
         }
     }
 

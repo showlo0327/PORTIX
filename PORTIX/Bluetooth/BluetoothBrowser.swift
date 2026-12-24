@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import IOBluetooth
 import IOBluetoothUI
@@ -14,13 +15,11 @@ final class BluetoothBrowser: NSObject, ObservableObject {
     private var inquiry: IOBluetoothDeviceInquiry?
     private var pair: IOBluetoothDevicePair?
     private var pendingPairAddress: String?
+    private var systemSelectorController: IOBluetoothDeviceSelectorController?
+    private var systemSelectorCompletion: ((String?) -> Void)?
 
     override init() {
         super.init()
-        refreshPairedDevices()
-        for index in peers.indices {
-            peers[index].isDiscoveredInScan = false
-        }
     }
 
     func refreshPairedDevices() {
@@ -64,28 +63,59 @@ final class BluetoothBrowser: NSObject, ObservableObject {
         isScanning ? stopScan() : startScan()
     }
 
-    /// Presents Apple's standard Classic Bluetooth device selector. The SPP UUID
-    /// filter makes the system validate that the selected device advertises SPP.
-    func presentSystemDeviceSelector() {
+    /// Presents Apple's standard Classic Bluetooth device selector.
+    /// Do not pre-filter by the SPP UUID here: some WF610Pro-compatible
+    /// adapters do not answer SDP queries but still accept RFCOMM Channel 1.
+    /// SPP/RFCOMM availability is validated by the real connection attempt.
+    func presentSystemDeviceSelector(
+        in window: NSWindow,
+        completion: @escaping (String?) -> Void
+    ) {
+        guard systemSelectorController == nil else { return }
         stopScan()
         errorMessage = nil
         lastSystemSelectedAddress = nil
         guard let controller = IOBluetoothDeviceSelectorController.deviceSelector() else {
             errorMessage = "无法打开蓝牙适配器选择器。"
+            completion(nil)
             return
         }
         controller.setTitle("连接蓝牙适配器")
-        controller.setDescriptionText("请选择蓝牙串口适配器。系统会验证设备是否提供 SPP 服务。")
+        controller.setDescriptionText("请选择蓝牙串口适配器。连接时将验证 SPP / RFCOMM 通道。")
         controller.setPrompt("连接适配器")
-        if let sppUUID = IOBluetoothSDPUUID.uuid16(0x1101) {
-            controller.addAllowedUUID(sppUUID)
-        }
 
-        let result = controller.runModal()
-        guard result == kIOBluetoothUISuccess else {
-            if result != kIOBluetoothUIUserCanceledErr {
-                errorMessage = "系统设备选择器返回错误：\(result)"
+        systemSelectorController = controller
+        systemSelectorCompletion = completion
+        let result = controller.beginSheetModal(
+            for: window,
+            modalDelegate: self,
+            didEnd: #selector(systemSelectorSheetDidEnd(_:returnCode:contextInfo:)),
+            contextInfo: nil
+        )
+        guard result == kIOReturnSuccess else {
+            systemSelectorController = nil
+            systemSelectorCompletion = nil
+            errorMessage = "无法显示系统蓝牙适配器选择器（错误码 \(result)）。"
+            completion(nil)
+            return
+        }
+    }
+
+    @objc
+    private func systemSelectorSheetDidEnd(
+        _ controller: IOBluetoothDeviceSelectorController,
+        returnCode: Int,
+        contextInfo: UnsafeMutableRawPointer?
+    ) {
+        let completion = systemSelectorCompletion
+        systemSelectorController = nil
+        systemSelectorCompletion = nil
+
+        guard returnCode == kIOBluetoothUISuccess else {
+            if returnCode != kIOBluetoothUIUserCanceledErr {
+                errorMessage = "系统设备选择器返回错误：\(returnCode)"
             }
+            completion?(nil)
             return
         }
         let selected = (controller.getResults() as? [IOBluetoothDevice]) ?? []
@@ -94,6 +124,7 @@ final class BluetoothBrowser: NSObject, ObservableObject {
             lastSystemSelectedAddress = BluetoothAddress.normalize(device.addressString)
                 ?? device.addressString.uppercased()
         }
+        completion?(lastSystemSelectedAddress)
     }
 
     func pair(address: String) {

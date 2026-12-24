@@ -3,6 +3,12 @@ import SwiftUI
 struct AddConnectionToolbarButton: View {
     @EnvironmentObject private var model: AppModel
     @State private var showsPopover = false
+    @State private var pendingAction: PendingAction?
+
+    private enum PendingAction {
+        case bluetooth
+        case remote
+    }
 
     var body: some View {
         Button {
@@ -15,18 +21,29 @@ struct AddConnectionToolbarButton: View {
         .popover(isPresented: $showsPopover, arrowEdge: .bottom) {
             AddConnectionPopover(
                 connectBluetooth: {
+                    pendingAction = .bluetooth
                     showsPopover = false
-                    DispatchQueue.main.async {
-                        model.connectBluetoothAdapter()
-                    }
                 },
                 connectRemote: {
+                    pendingAction = .remote
                     showsPopover = false
-                    DispatchQueue.main.async {
+                }
+            )
+            .onDisappear {
+                guard let action = pendingAction else { return }
+                pendingAction = nil
+                DispatchQueue.main.async {
+                    switch action {
+                    case .bluetooth:
+                        // Let the AppKit popover finish closing before attaching
+                        // IOBluetoothUI's native sheet to the main window.
+                        model.connectBluetoothAdapter()
+                    case .remote:
+                        model.ensureUnifiedGroupsForSSH()
                         model.isRemoteConnectionPresented = true
                     }
                 }
-            )
+            }
         }
     }
 }
@@ -91,8 +108,8 @@ private struct AddConnectionPopover: View {
 
             AddConnectionRow(
                 systemImage: "network",
-                title: "连接远端设备",
-                description: "填写 SSH 或 Telnet 连接参数",
+                title: "添加网络设备",
+                description: "添加 SSH 或 Telnet 主机",
                 action: connectRemote
             )
         }

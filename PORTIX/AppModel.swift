@@ -1,6 +1,29 @@
 import AppKit
 import Foundation
 
+struct SSHOneTimePasswordPrompt: Identifiable, Equatable {
+    let id = UUID()
+    let hostID: UUID
+    let hostName: String
+    let destination: String
+}
+
+struct SSHHostKeyPrompt: Identifiable, Equatable {
+    enum Kind: Equatable {
+        case firstUse
+        case changed(previousFingerprint: String)
+    }
+
+    let id: UUID
+    let sessionID: UUID
+    let hostName: String
+    let host: String
+    let port: Int
+    let algorithm: String
+    let fingerprint: String
+    let kind: Kind
+}
+
 @MainActor
 final class AppModel: ObservableObject {
     @Published private(set) var groups: [DeviceGroup] = []
@@ -16,11 +39,24 @@ final class AppModel: ObservableObject {
     @Published var terminalFindRequestID = 0
     @Published var logFolderURL: URL
     @Published private(set) var logHistory: [LogHistoryEntry] = []
+    @Published var sidebarMode: SidebarConnectionMode = .bluetooth
+    @Published var sshOneTimePasswordPrompt: SSHOneTimePasswordPrompt?
+    @Published var sshHostKeyPrompt: SSHHostKeyPrompt?
 
     let browser: BluetoothBrowser
     let database: Database
+    let vaultSession: VaultSession
+    let sshHostManager: SSHHostManagementModel
+    let hostKeyTrustStore: SSHHostKeyTrustStore
     let defaultLogFolderURL: URL
     private let logFolderStore = LogFolderStore()
+    private var sshSessionHostIDs: [UUID: UUID] = [:]
+    private var pendingHostKeyPrompts: [PendingHostKeyPrompt] = []
+
+    private struct PendingHostKeyPrompt {
+        let prompt: SSHHostKeyPrompt
+        let continuation: CheckedContinuation<Bool, Never>
+    }
 
     var activeSession: TerminalSession? {
         guard let activeTabID else { return nil }
@@ -33,25 +69,25 @@ final class AppModel: ObservableObject {
         groups.first(where: { $0.name == "其他设备" })?.id ?? groups.last?.id
     }
 
-    init() {
+    init(
+        database: Database,
+        vaultSession: VaultSession,
+        hostKeyTrustStore: SSHHostKeyTrustStore = SSHHostKeyTrustStore()
+    ) {
+        self.database = database
+        self.vaultSession = vaultSession
+        self.hostKeyTrustStore = hostKeyTrustStore
+        sshHostManager = SSHHostManagementModel(
+            database: database,
+            vaultSession: vaultSession
+        )
         let fileManager = FileManager.default
-        let support = fileManager.urls(
-            for: .applicationSupportDirectory,
-            in: .userDomainMask
-        ).first ?? fileManager.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support", isDirectory: true)
-        let appFolder = support.appendingPathComponent("PORTIX", isDirectory: true)
         let downloadsFolder = fileManager.urls(
             for: .downloadsDirectory,
             in: .userDomainMask
         ).first ?? fileManager.homeDirectoryForCurrentUser
             .appendingPathComponent("Downloads", isDirectory: true)
         try? fileManager.createDirectory(at: downloadsFolder, withIntermediateDirectories: true)
-        do {
-            database = try Database(fileURL: appFolder.appendingPathComponent("portix.sqlite3"))
-        } catch {
-            fatalError("PORTIX 无法初始化本地数据库：\(error.localizedDescription)")
-        }
         defaultLogFolderURL = downloadsFolder
         logFolderURL = logFolderStore.load(defaultURL: downloadsFolder)
         browser = BluetoothBrowser()
@@ -60,6 +96,8 @@ final class AppModel: ObservableObject {
         devices = (try? database.loadDevices()) ?? []
         logHistory = (try? database.loadLogHistory()) ?? []
         createInitialTab()
+        sshHostManager.load()
+        ensureUnifiedGroupsForSSH()
     }
 
     private func createInitialTab() {
@@ -68,8 +106,18 @@ final class AppModel: ObservableObject {
         activeTabID = session.id
     }
 
-    private func makeSession(title: String) -> TerminalSession {
-        let session = TerminalSession(title: title)
+    private func makeSession(
+        title: String,
+        transportKind: TerminalTransportKind = .bluetooth
+    ) -> TerminalSession {
+        let transport: any TerminalTransport
+        switch transportKind {
+        case .bluetooth:
+            transport = BluetoothTerminalTransportAdapter()
+        case .ssh:
+            transport = SSHTerminalTransportAdapter()
+        }
+        let session = TerminalSession(title: title, transport: transport)
         session.onConnected = { [weak self] address, name in
             self?.didConnect(address: address, name: name)
         }
@@ -92,6 +140,8 @@ final class AppModel: ObservableObject {
     }
 
     func closeTab(_ session: TerminalSession) {
+        cancelHostKeyPrompts(for: session.id)
+        sshSessionHostIDs.removeValue(forKey: session.id)
         session.disconnect()
         if session.logger.isLogging {
             session.logger.stop()
@@ -158,11 +208,25 @@ final class AppModel: ObservableObject {
     }
 
     func connectBluetoothAdapter() {
-        browser.presentSystemDeviceSelector()
-        guard let address = browser.lastSystemSelectedAddress,
-              let peer = browser.peers.first(where: { $0.address == address }) else {
+        guard let window = NSApp.keyWindow
+                ?? NSApp.mainWindow
+                ?? NSApp.windows.first(where: { $0.isVisible && $0.canBecomeKey }) else {
+            errorMessage = "找不到可用于显示蓝牙选择器的窗口。"
             return
         }
+        browser.presentSystemDeviceSelector(in: window) { [weak self] address in
+            guard let self,
+                  let address,
+                  let peer = self.browser.peers.first(where: {
+                      $0.address == address
+                  }) else {
+                return
+            }
+            self.selectBluetoothAdapter(peer)
+        }
+    }
+
+    func selectBluetoothAdapter(_ peer: BluetoothPeer) {
         if devices.first(where: { $0.address == peer.address }) == nil {
             _ = remember(peer: peer)
         }
@@ -179,7 +243,7 @@ final class AppModel: ObservableObject {
     }
 
     func connect(peer: BluetoothPeer) {
-        let session = sessionForConnection()
+        let session = sessionForConnection(for: .bluetooth)
         if devices.first(where: { $0.address == peer.address }) == nil {
             remember(peer: peer)
         }
@@ -187,19 +251,285 @@ final class AppModel: ObservableObject {
         session.connect(to: peer)
     }
 
-    private func sessionForConnection() -> TerminalSession {
+    func requestSSHConnection(
+        to host: SSHHostRecord,
+        forceNewSession: Bool = false
+    ) {
+        guard let current = sshHostManager.host(id: host.id) else {
+            errorMessage = "SSH 主机不存在，可能已被删除。"
+            return
+        }
+        guard current.isEnabled else {
+            errorMessage = "SSH 主机“\(current.name)”已停用，请先启用。"
+            return
+        }
+        guard vaultSession.isUnlocked else {
+            errorMessage = "密码库尚未解锁，无法读取 SSH 密码。"
+            return
+        }
+
+        if !forceNewSession,
+           let existing = existingSSHSession(for: current.id),
+           existing.connectionState.isBusy || existing.connectionState.isConnected {
+            activateSSHSession(existing)
+            return
+        }
+
+        do {
+            if let password = try vaultSession.decryptSSHCredential(for: current.id) {
+                beginSSHConnection(
+                    to: current,
+                    password: password,
+                    forceNewSession: forceNewSession
+                )
+            } else {
+                let prompt = SSHOneTimePasswordPrompt(
+                    hostID: current.id,
+                    hostName: current.name,
+                    destination: "\(current.username)@\(current.host):\(current.port)"
+                )
+                if sshOneTimePasswordPrompt?.hostID != current.id {
+                    sshOneTimePasswordPrompt = prompt
+                }
+            }
+        } catch {
+            errorMessage = "无法读取该主机已保存的 SSH 密码，请重新保存密码后再试。"
+        }
+    }
+
+    func sshConnectionState(forHostID hostID: UUID) -> TerminalConnectionState? {
+        existingSSHSession(for: hostID)?.transportState
+    }
+
+    func connectSSHHostWithTemporaryPassword(
+        hostID: UUID,
+        password: String
+    ) {
+        guard sshOneTimePasswordPrompt?.hostID == hostID else {
+            return
+        }
+        guard !password.isEmpty else {
+            errorMessage = "请输入一次性 SSH 密码。"
+            return
+        }
+        guard let host = sshHostManager.host(id: hostID) else {
+            sshOneTimePasswordPrompt = nil
+            errorMessage = "SSH 主机不存在。"
+            return
+        }
+        sshOneTimePasswordPrompt = nil
+        beginSSHConnection(
+            to: host,
+            password: password,
+            forceNewSession: false
+        )
+    }
+
+    func cancelSSHOneTimePasswordPrompt() {
+        sshOneTimePasswordPrompt = nil
+    }
+
+    func respondSSHHostKeyPrompt(trusted: Bool) {
+        guard let current = sshHostKeyPrompt,
+              let index = pendingHostKeyPrompts.firstIndex(where: {
+                  $0.prompt.id == current.id
+              }) else {
+            sshHostKeyPrompt = nil
+            return
+        }
+        let pending = pendingHostKeyPrompts.remove(at: index)
+
+        if trusted {
+            do {
+                try hostKeyTrustStore.save(
+                    host: current.host,
+                    port: current.port,
+                    algorithm: current.algorithm,
+                    fingerprint: current.fingerprint
+                )
+            } catch {
+                errorMessage = "已允许本次连接，但无法保存主机指纹信任记录：\(error.localizedDescription)"
+            }
+        }
+
+        sshHostKeyPrompt = nil
+        pending.continuation.resume(returning: trusted)
+        DispatchQueue.main.async { [weak self] in
+            self?.showNextHostKeyPromptIfNeeded()
+        }
+    }
+
+    private func beginSSHConnection(
+        to host: SSHHostRecord,
+        password: String,
+        forceNewSession: Bool
+    ) {
+        let session: TerminalSession
+        if !forceNewSession,
+           let existing = existingSSHSession(for: host.id),
+           !existing.connectionState.isConnected,
+           !existing.connectionState.isBusy {
+            session = existing
+        } else {
+            session = makeSession(title: host.name, transportKind: .ssh)
+            sshSessionHostIDs[session.id] = host.id
+            tabs.append(session)
+        }
+
+        session.onTransportStateChanged = { [weak self, weak session] state in
+            guard let self, let session,
+                  let hostID = self.sshSessionHostIDs[session.id] else {
+                return
+            }
+            switch state {
+            case .connected:
+                self.sshHostManager.markConnected(hostID: hostID)
+                self.errorMessage = nil
+            case .failed(let failure):
+                self.errorMessage = failure.message
+            case .disconnected, .connecting, .disconnecting:
+                break
+            }
+        }
+
+        let sessionID = session.id
+        let request = SSHConnectionRequest(
+            displayName: host.name,
+            host: host.host,
+            port: host.port,
+            username: host.username,
+            password: password,
+            terminalSize: TerminalWindowSize(columns: 120, rows: 40),
+            timeout: 15,
+            hostKeyHandler: { [weak self] key in
+                guard let self else { return false }
+                return await self.confirmSSHHostKey(
+                    key,
+                    hostName: host.name,
+                    host: host.host,
+                    port: host.port,
+                    sessionID: sessionID
+                )
+            }
+        )
+
+        activeTabID = session.id
+        selectedSSHHostID = host.id
+        sidebarMode = .bluetooth
+        session.connect(to: .ssh(request))
+    }
+
+    private func existingSSHSession(for hostID: UUID) -> TerminalSession? {
+        for (sessionID, mappedHostID) in sshSessionHostIDs where mappedHostID == hostID {
+            if let session = tabs.first(where: { $0.id == sessionID }) {
+                return session
+            }
+        }
+        return nil
+    }
+
+    private func activateSSHSession(_ session: TerminalSession) {
+        activeTabID = session.id
+        if let hostID = sshSessionHostIDs[session.id] {
+            selectedSSHHostID = hostID
+        }
+        sidebarMode = .bluetooth
+    }
+
+    private var selectedSSHHostID: UUID? {
+        get { sshHostManager.selectedHostID }
+        set { sshHostManager.selectedHostID = newValue }
+    }
+
+    private func confirmSSHHostKey(
+        _ key: TerminalHostKeyInfo,
+        hostName: String,
+        host: String,
+        port: Int,
+        sessionID: UUID
+    ) async -> Bool {
+        if let trusted = hostKeyTrustStore.record(host: host, port: port),
+           trusted.fingerprint == key.sha256Fingerprint {
+            return true
+        }
+
+        let kind: SSHHostKeyPrompt.Kind
+        if let trusted = hostKeyTrustStore.record(host: host, port: port) {
+            kind = .changed(previousFingerprint: trusted.fingerprint)
+        } else {
+            kind = .firstUse
+        }
+        let prompt = SSHHostKeyPrompt(
+            id: UUID(),
+            sessionID: sessionID,
+            hostName: hostName,
+            host: host,
+            port: port,
+            algorithm: key.algorithm,
+            fingerprint: key.sha256Fingerprint,
+            kind: kind
+        )
+
+        return await withCheckedContinuation { continuation in
+            pendingHostKeyPrompts.append(PendingHostKeyPrompt(
+                prompt: prompt,
+                continuation: continuation
+            ))
+            showNextHostKeyPromptIfNeeded()
+        }
+    }
+
+    private func showNextHostKeyPromptIfNeeded() {
+        guard sshHostKeyPrompt == nil else { return }
+        sshHostKeyPrompt = pendingHostKeyPrompts.first?.prompt
+    }
+
+    private func cancelHostKeyPrompts(for sessionID: UUID) {
+        var remaining: [PendingHostKeyPrompt] = []
+        for pending in pendingHostKeyPrompts {
+            if pending.prompt.sessionID == sessionID {
+                pending.continuation.resume(returning: false)
+            } else {
+                remaining.append(pending)
+            }
+        }
+        pendingHostKeyPrompts = remaining
+        if sshHostKeyPrompt?.sessionID == sessionID {
+            sshHostKeyPrompt = nil
+            showNextHostKeyPromptIfNeeded()
+        }
+    }
+
+    private func cancelAllHostKeyPrompts() {
+        let pending = pendingHostKeyPrompts
+        pendingHostKeyPrompts = []
+        sshHostKeyPrompt = nil
+        for item in pending {
+            item.continuation.resume(returning: false)
+        }
+    }
+
+    private func sessionForConnection(for kind: TerminalTransportKind) -> TerminalSession {
         if let activeSession,
+           activeSession.capabilities.kind == kind,
            !activeSession.connectionState.isConnected,
            !activeSession.connectionState.isBusy {
             return activeSession
         }
-        let session = makeSession(title: "新终端")
+        let session = makeSession(title: "新终端", transportKind: kind)
         tabs.append(session)
         activeTabID = session.id
         return session
     }
 
     func reconnectActive() {
+        if let session = activeSession,
+           let hostID = sshSessionHostIDs[session.id],
+           let host = sshHostManager.host(id: hostID),
+           !session.connectionState.isConnected {
+            requestSSHConnection(to: host)
+            return
+        }
         activeSession?.reconnect()
     }
 
@@ -367,17 +697,33 @@ final class AppModel: ObservableObject {
     }
 
     func applyLogFolder(_ url: URL) throws {
-        let normalized = url.standardizedFileURL
-        if normalized == defaultLogFolderURL.standardizedFileURL {
+        if url.standardizedFileURL == defaultLogFolderURL.standardizedFileURL {
             resetLogFolderToDefault()
+            try restartActiveLoggingIfNeeded()
             return
         }
+        // Keep the original URL returned by NSOpenPanel or resolved from the
+        // security-scoped bookmark. Replacing it with a normalized URL can
+        // discard the temporary security scope needed by FileHandle.
+        let folderURL = url
+        let scopedAccess = folderURL.startAccessingSecurityScopedResource()
+        defer {
+            if scopedAccess {
+                folderURL.stopAccessingSecurityScopedResource()
+            }
+        }
         try FileManager.default.createDirectory(
-            at: normalized,
+            at: folderURL,
             withIntermediateDirectories: true
         )
-        logFolderStore.save(normalized)
-        logFolderURL = normalized
+        guard FileManager.default.isWritableFile(atPath: folderURL.path) else {
+            throw CocoaError(.fileWriteNoPermission, userInfo: [
+                NSFilePathErrorKey: folderURL.path
+            ])
+        }
+        try logFolderStore.save(folderURL)
+        logFolderURL = folderURL
+        try restartActiveLoggingIfNeeded()
     }
 
     func resetLogFolderToDefault() {
@@ -387,6 +733,23 @@ final class AppModel: ObservableObject {
         )
         logFolderStore.clear()
         logFolderURL = defaultLogFolderURL
+    }
+
+    private func restartActiveLoggingIfNeeded() throws {
+        guard let session = activeSession, session.logger.isLogging else {
+            return
+        }
+        let identity = session.currentLogIdentity()
+        session.logger.stop()
+        guard session.logger.start(
+            deviceName: identity.name,
+            deviceAddress: identity.address,
+            folder: logFolderURL
+        ) != nil else {
+            throw CocoaError(.fileWriteUnknown, userInfo: [
+                NSLocalizedDescriptionKey: "无法在所选目录创建新的会话日志文件。"
+            ])
+        }
     }
 
     func toggleLoggingForActiveSession() {
@@ -408,6 +771,7 @@ final class AppModel: ObservableObject {
     }
 
     func shutdown() {
+        cancelAllHostKeyPrompts()
         for tab in tabs {
             tab.disconnect()
             if tab.logger.isLogging {
@@ -415,4 +779,298 @@ final class AppModel: ObservableObject {
             }
         }
     }
+}
+
+extension AppModel {
+    var unifiedDeviceGroups: [UnifiedDeviceGroup] {
+        var values: [String: UnifiedGroupAccumulator] = [:]
+
+        for group in groups {
+            let key = Self.unifiedGroupKey(group.name)
+            values[key] = UnifiedGroupAccumulator(
+                name: group.name,
+                sortOrder: group.sortOrder,
+                isExpanded: group.isExpanded,
+                bluetoothGroupID: group.id,
+                sshGroupID: nil
+            )
+        }
+        for group in sshHostManager.groups {
+            let key = Self.unifiedGroupKey(group.name)
+            if var existing = values[key] {
+                existing.sshGroupID = group.id
+                existing.sortOrder = min(existing.sortOrder, group.sortOrder)
+                values[key] = existing
+            } else {
+                values[key] = UnifiedGroupAccumulator(
+                    name: group.name,
+                    sortOrder: group.sortOrder,
+                    isExpanded: group.isExpanded,
+                    bluetoothGroupID: nil,
+                    sshGroupID: group.id
+                )
+            }
+        }
+
+        return values.map { key, value in
+            UnifiedDeviceGroup(
+                id: key,
+                name: value.name,
+                sortOrder: value.sortOrder,
+                isExpanded: value.isExpanded,
+                bluetoothGroupID: value.bluetoothGroupID,
+                sshGroupID: value.sshGroupID
+            )
+        }
+        .sorted {
+            if $0.sortOrder != $1.sortOrder {
+                return $0.sortOrder < $1.sortOrder
+            }
+            return $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+        }
+    }
+
+    @discardableResult
+    func addUnifiedGroup(name: String) -> Bool {
+        let normalized = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalized.isEmpty else {
+            errorMessage = "分组名称不能为空"
+            return false
+        }
+        let key = Self.unifiedGroupKey(normalized)
+        guard !unifiedDeviceGroups.contains(where: { $0.id == key }) else {
+            errorMessage = "分组“\(normalized)”已经存在"
+            return false
+        }
+
+        let nextOrder = (unifiedDeviceGroups.map(\.sortOrder).max() ?? -1) + 1
+        do {
+            let bluetoothGroup = try database.addGroup(
+                name: normalized,
+                sortOrder: nextOrder
+            )
+            guard sshHostManager.addGroup(
+                name: normalized,
+                sortOrder: nextOrder
+            ) != nil else {
+                try? database.deleteGroup(id: bluetoothGroup.id)
+                groups = try database.loadGroups()
+                errorMessage = sshHostManager.errorMessage ?? "无法创建 SSH 分组"
+                return false
+            }
+            groups = try database.loadGroups()
+            errorMessage = nil
+            return true
+        } catch {
+            errorMessage = Database.describe(error)
+            return false
+        }
+    }
+
+    @discardableResult
+    func renameUnifiedGroup(id: String, name: String) -> Bool {
+        let normalized = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalized.isEmpty else {
+            errorMessage = "分组名称不能为空"
+            return false
+        }
+        guard let group = unifiedDeviceGroups.first(where: { $0.id == id }) else {
+            errorMessage = "分组不存在"
+            return false
+        }
+        let newKey = Self.unifiedGroupKey(normalized)
+        guard !unifiedDeviceGroups.contains(where: { $0.id == newKey && $0.id != id }) else {
+            errorMessage = "分组“\(normalized)”已经存在"
+            return false
+        }
+
+        do {
+            if let bluetoothID = group.bluetoothGroupID {
+                try database.renameGroup(id: bluetoothID, name: normalized)
+            }
+            if let sshID = group.sshGroupID,
+               !sshHostManager.renameGroup(id: sshID, name: normalized) {
+                if let bluetoothID = group.bluetoothGroupID {
+                    try? database.renameGroup(id: bluetoothID, name: group.name)
+                }
+                groups = try database.loadGroups()
+                errorMessage = sshHostManager.errorMessage ?? "无法重命名 SSH 分组"
+                return false
+            }
+            groups = try database.loadGroups()
+            errorMessage = nil
+            return true
+        } catch {
+            groups = (try? database.loadGroups()) ?? groups
+            errorMessage = Database.describe(error)
+            return false
+        }
+    }
+
+    func deleteUnifiedGroup(id: String) {
+        guard let group = unifiedDeviceGroups.first(where: { $0.id == id }) else {
+            return
+        }
+        do {
+            if let bluetoothID = group.bluetoothGroupID {
+                for device in devices where device.groupID == bluetoothID {
+                    try database.moveDevice(
+                        address: device.address,
+                        toGroup: nil,
+                        before: nil
+                    )
+                }
+                try database.deleteGroup(id: bluetoothID)
+            }
+            if let sshID = group.sshGroupID {
+                sshHostManager.deleteGroup(id: sshID)
+                if sshHostManager.errorMessage != nil {
+                    errorMessage = sshHostManager.errorMessage
+                    groups = try database.loadGroups()
+                    devices = try database.loadDevices()
+                    return
+                }
+            }
+            groups = try database.loadGroups()
+            devices = try database.loadDevices()
+            errorMessage = nil
+        } catch {
+            groups = (try? database.loadGroups()) ?? groups
+            devices = (try? database.loadDevices()) ?? devices
+            errorMessage = Database.describe(error)
+        }
+    }
+
+    func setUnifiedGroupExpanded(id: String, isExpanded: Bool) {
+        guard let group = unifiedDeviceGroups.first(where: { $0.id == id }) else {
+            return
+        }
+        if let bluetoothID = group.bluetoothGroupID {
+            setGroupExpanded(id: bluetoothID, isExpanded: isExpanded)
+        }
+        if let sshID = group.sshGroupID {
+            sshHostManager.setGroupExpanded(id: sshID, isExpanded: isExpanded)
+        }
+    }
+
+    func moveUnifiedGroup(id: String, before targetID: String) {
+        guard id != targetID else { return }
+        var ordered = unifiedDeviceGroups
+        guard let sourceIndex = ordered.firstIndex(where: { $0.id == id }),
+              let targetIndex = ordered.firstIndex(where: { $0.id == targetID }) else {
+            return
+        }
+        let moved = ordered.remove(at: sourceIndex)
+        let adjustedTarget = sourceIndex < targetIndex ? targetIndex - 1 : targetIndex
+        ordered.insert(moved, at: adjustedTarget)
+
+        do {
+            for (order, group) in ordered.enumerated() {
+                if let bluetoothID = group.bluetoothGroupID {
+                    try database.updateGroupSortOrder(id: bluetoothID, sortOrder: order)
+                }
+            }
+            let sshOrders = ordered.enumerated().compactMap { index, group -> (id: UUID, sortOrder: Int)? in
+                guard let sshID = group.sshGroupID else { return nil }
+                return (sshID, index)
+            }
+            guard sshHostManager.updateGroupSortOrders(sshOrders) else {
+                groups = try database.loadGroups()
+                sshHostManager.load()
+                errorMessage = sshHostManager.errorMessage ?? "无法保存分组顺序"
+                return
+            }
+            groups = try database.loadGroups()
+            errorMessage = nil
+        } catch {
+            groups = (try? database.loadGroups()) ?? groups
+            sshHostManager.load()
+            errorMessage = Database.describe(error)
+        }
+    }
+
+    func moveBluetoothDeviceToUnifiedGroup(
+        address: String,
+        groupID: String?
+    ) {
+        guard let groupID else {
+            moveDevice(address: address, toGroup: nil, before: nil)
+            return
+        }
+        guard let bluetoothID = ensureBluetoothGroup(forUnifiedGroupID: groupID) else {
+            return
+        }
+        moveDevice(address: address, toGroup: bluetoothID, before: nil)
+    }
+
+    func moveSSHHostToUnifiedGroup(
+        hostID: UUID,
+        groupID: String?
+    ) {
+        guard let groupID else {
+            sshHostManager.moveHost(id: hostID, toGroup: nil)
+            return
+        }
+        guard let sshID = ensureSSHGroup(forUnifiedGroupID: groupID) else {
+            return
+        }
+        sshHostManager.moveHost(id: hostID, toGroup: sshID)
+    }
+
+    func ensureUnifiedGroupsForSSH() {
+        for group in unifiedDeviceGroups where group.sshGroupID == nil {
+            _ = sshHostManager.addGroup(name: group.name, sortOrder: group.sortOrder)
+        }
+    }
+
+    private func ensureBluetoothGroup(forUnifiedGroupID id: String) -> UUID? {
+        guard let group = unifiedDeviceGroups.first(where: { $0.id == id }) else {
+            errorMessage = "分组不存在"
+            return nil
+        }
+        if let existing = group.bluetoothGroupID {
+            return existing
+        }
+        do {
+            let created = try database.addGroup(
+                name: group.name,
+                sortOrder: group.sortOrder
+            )
+            groups = try database.loadGroups()
+            return created.id
+        } catch {
+            errorMessage = Database.describe(error)
+            return nil
+        }
+    }
+
+    private func ensureSSHGroup(forUnifiedGroupID id: String) -> UUID? {
+        guard let group = unifiedDeviceGroups.first(where: { $0.id == id }) else {
+            errorMessage = "分组不存在"
+            return nil
+        }
+        if let existing = group.sshGroupID {
+            return existing
+        }
+        guard let created = sshHostManager.addGroup(
+            name: group.name,
+            sortOrder: group.sortOrder
+        ) else {
+            errorMessage = sshHostManager.errorMessage ?? "无法创建 SSH 分组"
+            return nil
+        }
+        return created.id
+    }
+
+    private static func unifiedGroupKey(_ name: String) -> String {
+        name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+}
+
+private struct UnifiedGroupAccumulator {
+    var name: String
+    var sortOrder: Int
+    var isExpanded: Bool
+    var bluetoothGroupID: UUID?
+    var sshGroupID: UUID?
 }
