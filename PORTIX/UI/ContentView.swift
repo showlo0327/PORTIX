@@ -10,6 +10,8 @@ struct ContentView: View {
     @State private var isMoreMenuPresented = false
     @State private var isThemeMenuPresented = false
     @State private var isSessionLogMenuPresented = false
+    @State private var isSettingsPresented = false
+    @State private var settingsFollowUp: SettingsFollowUp?
 
     private let sidebarWidthRange = PortixMetrics.sidebarMinWidth...PortixMetrics.sidebarMaxWidth
 
@@ -78,6 +80,11 @@ struct ContentView: View {
         .background(PortixColors.background)
         .background(WindowChromeConfigurator())
         .ignoresSafeArea(.container, edges: .top)
+        .onReceive(NotificationCenter.default.publisher(
+            for: .portixShowSettings
+        )) { _ in
+            showSettings()
+        }
         .sheet(isPresented: $model.isLogSettingsPresented) {
             LogSettingsView()
                 .environmentObject(model)
@@ -85,6 +92,21 @@ struct ContentView: View {
         .sheet(isPresented: $model.isLogHistoryPresented) {
             LogHistoryView()
                 .environmentObject(model)
+        }
+        .sheet(
+            isPresented: $isSettingsPresented,
+            onDismiss: openSettingsFollowUp
+        ) {
+            SettingsView(
+                openLogSettings: {
+                    settingsFollowUp = .logSettings
+                    isSettingsPresented = false
+                },
+                openLogHistory: {
+                    settingsFollowUp = .logHistory
+                    isSettingsPresented = false
+                }
+            )
         }
         .sheet(isPresented: $model.isRemoteConnectionPresented) {
             SSHHostEditorView(
@@ -117,7 +139,8 @@ struct ContentView: View {
                 moreMenuPresented: $isMoreMenuPresented,
                 themeMenuPresented: $isThemeMenuPresented,
                 sessionLogMenuPresented: $isSessionLogMenuPresented,
-                toggleSidebar: toggleSidebar
+                toggleSidebar: toggleSidebar,
+                showSettings: showSettings
             )
 
             HStack(spacing: 0) {
@@ -148,6 +171,23 @@ struct ContentView: View {
     private func toggleSidebar() {
         dismissTopBarMenus()
         isSidebarVisible.toggle()
+    }
+
+    private func showSettings() {
+        dismissTopBarMenus()
+        isSettingsPresented = true
+    }
+
+    private func openSettingsFollowUp() {
+        guard let settingsFollowUp else { return }
+        self.settingsFollowUp = nil
+        switch settingsFollowUp {
+        case .logSettings:
+            model.isLogSettingsPresented = true
+        case .logHistory:
+            model.refreshLogHistory()
+            model.isLogHistoryPresented = true
+        }
     }
 
     private func dismissTopBarMenus() {
@@ -215,4 +255,9 @@ struct ContentView: View {
             }
         )
     }
+}
+
+private enum SettingsFollowUp {
+    case logSettings
+    case logHistory
 }

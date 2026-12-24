@@ -41,6 +41,16 @@ struct PORTIXApp: App {
                     ])
                 }
             }
+            CommandGroup(replacing: .appSettings) {
+                Button("设置…") {
+                    NotificationCenter.default.post(
+                        name: .portixShowSettings,
+                        object: nil
+                    )
+                }
+                .keyboardShortcut(",", modifiers: .command)
+                .disabled(coordinator.appModel == nil)
+            }
             CommandMenu("连接") {
                 Button("连接所选设备") {
                     coordinator.appModel?.connectSelected()

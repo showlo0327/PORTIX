@@ -1,6 +1,10 @@
 import AppKit
 import SwiftUI
 
+extension Notification.Name {
+    static let portixShowSettings = Notification.Name("portix.showSettings")
+}
+
 @MainActor
 final class PortixThemeStore: ObservableObject {
     static let defaultsKey = "ui.themeMode"
@@ -48,6 +52,7 @@ struct AppTopBar: View {
     @Binding var themeMenuPresented: Bool
     @Binding var sessionLogMenuPresented: Bool
     let toggleSidebar: () -> Void
+    let showSettings: () -> Void
 
     var body: some View {
         HStack(spacing: PortixSpacing.x2) {
@@ -69,9 +74,10 @@ struct AppTopBar: View {
             PortixToolbarButton(
                 systemImage: "gearshape",
                 title: "设置",
-                isDisabled: true,
-                help: "PORTIX 暂未提供通用设置"
-            ) {}
+                help: "打开 PORTIX 设置"
+            ) {
+                showSettings()
+            }
 
             if let session = model.activeSession {
                 SessionLogToolbarMenu(

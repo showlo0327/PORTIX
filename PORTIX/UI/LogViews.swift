@@ -98,7 +98,7 @@ struct LogSettingsView: View {
                     )
                     .strokeBorder(PortixColors.border, lineWidth: 1)
                 }
-            HStack(spacing: BCSpace.x2) {
+            HStack(spacing: PortixSpacing.x2) {
                 PortixToolbarButton(
                     systemImage: "folder",
                     title: "选择文件夹…"
@@ -183,122 +183,193 @@ struct LogHistoryView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            Divider()
+            PortixDivider()
 
             if model.logHistory.isEmpty {
-                ContentUnavailableView(
-                    "还没有历史日志",
+                LogHistoryEmptyState(
+                    title: "还没有历史日志",
                     systemImage: "doc.text.magnifyingglass",
-                    description: Text("开始一次会话日志后，文件会记录在这里。")
+                    description: "开始一次会话日志后，文件会记录在这里。"
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 HSplitView {
                     historyList
-                        .frame(minWidth: 240, idealWidth: 270)
+                        .frame(minWidth: 250, idealWidth: 280)
                     previewPane
-                        .frame(minWidth: 380, maxWidth: .infinity, maxHeight: .infinity)
+                        .frame(minWidth: 400, maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .frame(minHeight: 430)
+                .frame(minHeight: 420)
             }
         }
         .frame(
-            minWidth: 720,
-            idealWidth: 850,
+            minWidth: 760,
+            idealWidth: 900,
             maxWidth: .infinity,
-            minHeight: 480,
-            idealHeight: 560,
+            minHeight: 500,
+            idealHeight: 580,
             maxHeight: .infinity
         )
+        .background(PortixColors.canvas)
         .onAppear {
             model.refreshLogHistory()
         }
     }
 
     private var header: some View {
-        HStack(spacing: BCSpace.x2) {
-            Text("历史日志")
-                .font(BCFont.sheetTitle)
+        HStack(spacing: PortixSpacing.x3) {
+            Image(systemName: "clock.arrow.circlepath")
+                .font(.system(size: 17, weight: .semibold))
+                .symbolRenderingMode(.monochrome)
+                .foregroundStyle(PortixColors.accentForeground)
+                .frame(width: 36, height: 36)
+                .background(
+                    PortixColors.activeBackground,
+                    in: RoundedRectangle(
+                        cornerRadius: PortixRadius.control,
+                        style: .continuous
+                    )
+                )
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("历史日志")
+                    .font(PortixTypography.sheetTitle)
+                    .foregroundStyle(PortixColors.textPrimary)
+                Text(
+                    model.logHistory.isEmpty
+                        ? "查看由 PORTIX 保存的会话记录"
+                        : "共 \(model.logHistory.count) 条会话日志"
+                )
+                .font(PortixTypography.caption)
+                .foregroundStyle(PortixColors.textSecondary)
+            }
+
             Spacer()
-            Button("刷新") {
+
+            PortixToolbarButton(
+                systemImage: "arrow.clockwise",
+                title: "刷新",
+                help: "重新读取历史日志"
+            ) {
                 model.refreshLogHistory()
             }
-            Button("关闭") { dismiss() }
-                .keyboardShortcut(.cancelAction)
+
+            PortixToolbarButton(
+                systemImage: "xmark",
+                title: nil,
+                help: "关闭历史日志"
+            ) {
+                dismiss()
+            }
+            .keyboardShortcut(.cancelAction)
         }
-        .padding(.horizontal, BCSpace.x4)
-        .frame(minHeight: 46)
-        .background(BCColor.window)
+        .padding(.horizontal, PortixSpacing.x4)
+        .frame(height: 64)
+        .background(PortixColors.chrome)
     }
 
     private var historyList: some View {
-        List(model.logHistory, selection: $selectedID) { entry in
-            VStack(alignment: .leading, spacing: 3) {
-                HStack {
-                    Text(entry.deviceName)
-                        .font(BCFont.primaryMedium)
-                        .lineLimit(1)
-                    if !FileManager.default.fileExists(atPath: entry.path) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
-                            .help("文件已被移动或删除")
+        ScrollView {
+            LazyVStack(spacing: 3) {
+                ForEach(model.logHistory) { entry in
+                    LogHistoryEntryRow(
+                        entry: entry,
+                        isSelected: selectedID == entry.id,
+                        isMissing: !FileManager.default.fileExists(atPath: entry.path)
+                    ) {
+                        select(entry)
                     }
                 }
-                Text(entry.startedAt.formatted(date: .abbreviated, time: .standard))
-                    .font(BCFont.caption)
-                    .foregroundStyle(BCColor.secondaryText)
-                Text(entry.url.lastPathComponent)
-                    .font(BCFont.monospacedMetadata)
-                    .foregroundStyle(BCColor.secondaryText)
-                    .lineLimit(1)
             }
-            .padding(.vertical, 3)
-            .tag(entry.id)
-            .contentShape(Rectangle())
-            .onTapGesture {
-                select(entry)
-            }
+            .padding(PortixSpacing.x2)
         }
+        .background(PortixColors.chrome)
     }
 
     private var previewPane: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        Group {
             if let entry = selectedEntry {
-                HStack(spacing: BCSpace.x2) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(entry.url.lastPathComponent)
-                            .font(BCFont.primaryMedium)
-                            .lineLimit(1)
-                        Text(entry.path)
-                            .font(BCFont.monospacedMetadata)
-                            .foregroundStyle(BCColor.secondaryText)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                    Spacer()
-                    Button("打开") {
-                        NSWorkspace.shared.open(entry.url)
-                    }
-                    Button("显示") {
-                        NSWorkspace.shared.activateFileViewerSelecting([entry.url])
-                    }
-                }
-                .padding(.horizontal, BCSpace.x3)
-                .frame(minHeight: 48)
-                .background(BCColor.control)
-                Divider()
-            }
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: PortixSpacing.x2) {
+                        Image(systemName: "doc.text")
+                            .font(.system(size: 14, weight: .medium))
+                            .symbolRenderingMode(.monochrome)
+                            .foregroundStyle(PortixColors.accentForeground)
+                            .frame(width: 30, height: 30)
+                            .background(
+                                PortixColors.activeBackground,
+                                in: RoundedRectangle(
+                                    cornerRadius: PortixRadius.toolbarButton,
+                                    style: .continuous
+                                )
+                            )
 
-            ScrollView {
-                Text(previewError ?? preview)
-                    .font(.system(size: 13, design: .monospaced))
-                    .foregroundStyle(previewError == nil ? Color(nsColor: TerminalTheme.foreground) : Color.red)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
-                    .padding(BCSpace.x4)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(entry.url.lastPathComponent)
+                                .font(PortixTypography.primaryMedium)
+                                .foregroundStyle(PortixColors.textPrimary)
+                                .lineLimit(1)
+                            Text(entry.path)
+                                .font(PortixTypography.monospacedMetadata)
+                                .foregroundStyle(PortixColors.textSecondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+
+                        Spacer()
+
+                        PortixToolbarButton(
+                            systemImage: "arrow.up.forward.app",
+                            title: "打开",
+                            help: "使用默认应用打开日志"
+                        ) {
+                            NSWorkspace.shared.open(entry.url)
+                        }
+
+                        PortixToolbarButton(
+                            systemImage: "folder",
+                            title: "显示",
+                            help: "在访达中显示日志"
+                        ) {
+                            NSWorkspace.shared.activateFileViewerSelecting([entry.url])
+                        }
+                    }
+                    .padding(.horizontal, PortixSpacing.x3)
+                    .frame(height: 52)
+                    .background(PortixColors.chrome)
+                    PortixDivider()
+
+                    ScrollView {
+                        Text(previewError ?? preview)
+                            .font(.system(size: 13, design: .monospaced))
+                            .foregroundStyle(
+                                previewError == nil
+                                    ? PortixColors.textPrimary
+                                    : PortixColors.errorForeground
+                            )
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .topLeading)
+                            .padding(PortixSpacing.x4)
+                    }
+                    .background(PortixColors.canvas)
+                }
+            } else {
+                VStack(spacing: PortixSpacing.x2) {
+                    Image(systemName: "doc.text.magnifyingglass")
+                        .font(.system(size: 22, weight: .medium))
+                        .symbolRenderingMode(.monochrome)
+                        .foregroundStyle(PortixColors.textSecondary)
+                    Text("选择左侧日志查看内容")
+                        .font(PortixTypography.primaryMedium)
+                        .foregroundStyle(PortixColors.textPrimary)
+                    Text("预览会读取文件前 512 KB 的内容。")
+                        .font(PortixTypography.caption)
+                        .foregroundStyle(PortixColors.textSecondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .background(Color(nsColor: TerminalTheme.background))
         }
+        .background(PortixColors.canvas)
     }
 
     private var selectedEntry: LogHistoryEntry? {
@@ -324,5 +395,131 @@ struct LogHistoryView: View {
             preview = ""
             previewError = "无法读取日志：\(error.localizedDescription)"
         }
+    }
+}
+
+private struct LogHistoryEntryRow: View {
+    let entry: LogHistoryEntry
+    let isSelected: Bool
+    let isMissing: Bool
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .top, spacing: PortixSpacing.x2) {
+                Image(systemName: isMissing ? "exclamationmark.triangle.fill" : "doc.text")
+                    .font(.system(size: 13, weight: .medium))
+                    .symbolRenderingMode(.monochrome)
+                    .foregroundStyle(
+                        isMissing
+                            ? PortixColors.warning
+                            : (isSelected
+                                ? PortixColors.accentForeground
+                                : PortixColors.textSecondary)
+                    )
+                    .frame(width: 18)
+                    .padding(.top, 2)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 5) {
+                        Text(entry.deviceName)
+                            .font(PortixTypography.primaryMedium)
+                            .foregroundStyle(PortixColors.textPrimary)
+                            .lineLimit(1)
+                        if isMissing {
+                            Text("文件缺失")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(PortixColors.warning)
+                        }
+                    }
+
+                    Text(entry.startedAt.formatted(date: .abbreviated, time: .standard))
+                        .font(PortixTypography.caption)
+                        .foregroundStyle(PortixColors.textSecondary)
+
+                    Text(entry.url.lastPathComponent)
+                        .font(PortixTypography.monospacedMetadata)
+                        .foregroundStyle(PortixColors.textSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, PortixSpacing.x3)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                isSelected
+                    ? PortixColors.activeBackground
+                    : (isHovered ? PortixColors.textPrimary.opacity(0.05) : Color.clear),
+                in: RoundedRectangle(
+                    cornerRadius: PortixRadius.control,
+                    style: .continuous
+                )
+            )
+            .overlay {
+                if isSelected {
+                    RoundedRectangle(
+                        cornerRadius: PortixRadius.control,
+                        style: .continuous
+                    )
+                    .strokeBorder(
+                        PortixColors.accentForeground.opacity(0.34),
+                        lineWidth: 1
+                    )
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .help(isMissing ? "文件已被移动或删除" : entry.path)
+        .accessibilityLabel(
+            "\(entry.deviceName)，\(entry.startedAt.formatted(date: .abbreviated, time: .standard))"
+        )
+        .accessibilityValue(isSelected ? "已选择" : "")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+private struct LogHistoryEmptyState: View {
+    let title: String
+    let systemImage: String
+    let description: String
+
+    var body: some View {
+        VStack(spacing: PortixSpacing.x3) {
+            Image(systemName: systemImage)
+                .font(.system(size: 28, weight: .medium))
+                .symbolRenderingMode(.monochrome)
+                .foregroundStyle(PortixColors.textSecondary)
+                .frame(width: 56, height: 56)
+                .background(
+                    PortixColors.surface,
+                    in: RoundedRectangle(
+                        cornerRadius: 12,
+                        style: .continuous
+                    )
+                )
+                .overlay {
+                    RoundedRectangle(
+                        cornerRadius: 12,
+                        style: .continuous
+                    )
+                    .strokeBorder(PortixColors.border, lineWidth: 1)
+                }
+
+            Text(title)
+                .font(PortixTypography.primaryMedium)
+                .foregroundStyle(PortixColors.textPrimary)
+            Text(description)
+                .font(PortixTypography.caption)
+                .foregroundStyle(PortixColors.textSecondary)
+                .multilineTextAlignment(.center)
+        }
+        .padding(PortixSpacing.x6)
     }
 }

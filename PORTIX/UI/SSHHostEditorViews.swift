@@ -275,6 +275,7 @@ struct SSHHostEditorView: View {
             formRow("所属分组") {
                 groupPicker(selection: $draft.groupID)
             }
+            .zIndex(10)
 
             HStack(spacing: PortixSpacing.x2) {
                 Spacer().frame(width: 92)
@@ -334,6 +335,7 @@ struct SSHHostEditorView: View {
             formRow("所属分组") {
                 groupPicker(selection: $telnetGroupID)
             }
+            .zIndex(10)
 
             HStack(spacing: PortixSpacing.x2) {
                 Spacer().frame(width: 92)
@@ -504,7 +506,7 @@ struct SSHHostEditorView: View {
 
             if isEditing {
                 if hasSavedPassword == true {
-                    HStack(spacing: BCSpace.x2) {
+                    HStack(spacing: PortixSpacing.x2) {
                         Label(
                             deletePasswordOnSave ? "保存时将删除已保存密码" : "已保存加密凭据",
                             systemImage: deletePasswordOnSave ? "key.slash" : "key.fill"
@@ -848,17 +850,28 @@ struct SSHHostGroupEditorView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: BCSpace.x4) {
-            VStack(alignment: .leading, spacing: BCSpace.x1) {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(spacing: PortixSpacing.x3) {
+                Image(systemName: isRenaming ? "folder.badge.gearshape" : "folder.badge.plus")
+                    .font(.system(size: 17, weight: .semibold))
+                    .symbolRenderingMode(.monochrome)
+                    .foregroundStyle(PortixColors.accentForeground)
+                    .frame(width: 38, height: 38)
+                    .background(
+                        PortixColors.activeBackground,
+                        in: RoundedRectangle(
+                            cornerRadius: PortixRadius.control,
+                            style: .continuous
+                        )
+                    )
+
                 Text(isRenaming ? "重命名分组" : "新建 SSH 分组")
-                    .font(BCFont.sheetTitle)
-                Text("分组只用于整理 SSH 主机")
-                    .font(BCFont.caption)
-                    .foregroundStyle(BCColor.secondaryText)
+                    .font(PortixTypography.sheetTitle)
+                    .foregroundStyle(PortixColors.textPrimary)
             }
 
-            TextField("分组名称", text: $name, prompt: Text("例如：核心机房"))
-                .textFieldStyle(.roundedBorder)
+            TextField("", text: $name)
+                .portixFormInput()
                 .focused($isNameFocused)
                 .onSubmit {
                     save()
@@ -866,26 +879,30 @@ struct SSHHostGroupEditorView: View {
 
             if let message = saveError {
                 Label(message, systemImage: "exclamationmark.circle.fill")
-                    .font(BCFont.status)
-                    .foregroundStyle(.red)
+                    .font(PortixTypography.caption)
+                    .foregroundStyle(PortixColors.errorForeground)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            HStack {
+            HStack(spacing: PortixSpacing.x2) {
                 Spacer()
-                Button("取消") {
+                RemoteSecondaryButton(title: "取消") {
                     dismiss()
                 }
                 .keyboardShortcut(.cancelAction)
-                Button(isRenaming ? "保存" : "新建") {
+
+                PortixPrimaryButton(
+                    title: isRenaming ? "保存" : "新建",
+                    systemImage: isRenaming ? "checkmark" : "plus",
+                    isDisabled: name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ) {
                     save()
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
-        .padding(BCSpace.x6)
-        .frame(width: 380)
+        .padding(24)
+        .frame(width: 400, alignment: .leading)
+        .background(PortixColors.canvas)
         .onAppear {
             isNameFocused = true
         }
