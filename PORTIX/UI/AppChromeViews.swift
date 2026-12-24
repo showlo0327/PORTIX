@@ -167,6 +167,17 @@ struct AppMoreMenuContent: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
+            AppMoreMenuRow(
+                title: "新建本地终端",
+                systemImage: "terminal.badge.plus"
+            ) {
+                dismiss()
+                _ = model.newLocalShellSession()
+            }
+
+            PortixDivider()
+                .padding(.vertical, 4)
+
             if let session {
                 AppMoreMenuSessionActions(
                     session: session,

@@ -232,11 +232,18 @@ struct ContentView: View {
                 .id(session.id)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            ContentUnavailableView(
-                "没有终端",
-                systemImage: "terminal",
-                description: Text("点击“添加连接”选择连接方式。")
-            )
+            ContentUnavailableView {
+                Label("没有终端", systemImage: "terminal")
+            } description: {
+                Text("新建本地终端，或通过“添加连接”选择远程设备。")
+            } actions: {
+                PortixPrimaryButton(
+                    title: "新建本地终端",
+                    systemImage: "terminal.badge.plus"
+                ) {
+                    _ = model.newLocalShellSession()
+                }
+            }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }

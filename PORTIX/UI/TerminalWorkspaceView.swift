@@ -39,7 +39,7 @@ struct TerminalWorkspaceView: View {
             if let tab = model.sessionPendingClose {
                 PortixAlertDialog(
                     title: "关闭已连接的会话？",
-                    message: "“\(tab.title)”仍处于连接状态。关闭后将断开设备连接并停止该会话日志。",
+                    message: closeConfirmationMessage(for: tab),
                     tone: .warning,
                     primaryTitle: "断开并关闭",
                     primarySystemImage: "xmark.circle",
@@ -148,9 +148,11 @@ struct TerminalWorkspaceView: View {
                         .padding(PortixSpacing.x4)
                 }
 
-                if terminal.display.length == 0 {
+                if terminal.display.length == 0
+                    || session.localShellExitStatus != nil
+                    || (session.capabilities.kind == .localShell
+                        && session.transportState.isFailed) {
                     connectionHintOverlay
-                        .allowsHitTesting(false)
                 }
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
@@ -169,10 +171,20 @@ struct TerminalWorkspaceView: View {
         if viewportMetrics != metrics {
             viewportMetrics = metrics
         }
+        session.resize(columns: metrics.columns, rows: metrics.rows)
     }
 
     @ViewBuilder
     private var connectionHintOverlay: some View {
+        if session.capabilities.kind == .localShell {
+            localShellHint
+        } else {
+            remoteConnectionHint
+        }
+    }
+
+    @ViewBuilder
+    private var remoteConnectionHint: some View {
         switch session.transportState {
         case .disconnected:
             disconnectedHint
@@ -214,6 +226,111 @@ struct TerminalWorkspaceView: View {
 
         case .connected:
             EmptyView()
+        }
+    }
+
+    @ViewBuilder
+    private var localShellHint: some View {
+        if let exitStatus = session.localShellExitStatus {
+            LocalShellStatusCard {
+                VStack(spacing: PortixSpacing.x3) {
+                    Image(systemName: "terminal")
+                        .font(.system(size: 22, weight: .regular))
+                        .foregroundStyle(PortixColors.textSecondary)
+                    Text("本地 Shell 已退出")
+                        .font(PortixTypography.primaryMedium)
+                        .foregroundStyle(PortixColors.textPrimary)
+                    Text(exitStatus.summary)
+                        .font(PortixTypography.caption)
+                        .foregroundStyle(
+                            exitStatus.isSuccessful
+                                ? PortixColors.textSecondary
+                                : PortixColors.errorForeground
+                        )
+                    PortixPrimaryButton(
+                        title: "重新启动",
+                        systemImage: "arrow.clockwise"
+                    ) {
+                        session.reconnect()
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .accessibilityElement(children: .contain)
+        } else {
+            switch session.transportState {
+            case .connecting(let progress):
+                VStack(spacing: PortixSpacing.x2) {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(PortixColors.warning)
+                    Text(progress.detail.title)
+                        .font(PortixTypography.primaryMedium)
+                        .foregroundStyle(PortixColors.textPrimary)
+                    if let detail = progress.detail.detail, !detail.isEmpty {
+                        Text(detail)
+                            .font(PortixTypography.caption)
+                            .foregroundStyle(PortixColors.textSecondary)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            case .disconnecting:
+                VStack(spacing: PortixSpacing.x2) {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(PortixColors.warning)
+                    Text("正在关闭本地 Shell")
+                        .font(PortixTypography.primaryMedium)
+                        .foregroundStyle(PortixColors.textPrimary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            case .failed(let failure):
+                LocalShellStatusCard {
+                    VStack(spacing: PortixSpacing.x3) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 22, weight: .regular))
+                            .foregroundStyle(PortixColors.errorForeground)
+                        Text("无法启动本地 Shell")
+                            .font(PortixTypography.primaryMedium)
+                            .foregroundStyle(PortixColors.textPrimary)
+                        Text(failure.portixDisplayMessage)
+                            .font(PortixTypography.caption)
+                            .foregroundStyle(PortixColors.textSecondary)
+                            .multilineTextAlignment(.center)
+                        PortixPrimaryButton(
+                            title: "重试",
+                            systemImage: "arrow.clockwise"
+                        ) {
+                            session.reconnect()
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            case .disconnected:
+                LocalShellStatusCard {
+                    VStack(spacing: PortixSpacing.x3) {
+                        Image(systemName: "terminal")
+                            .font(.system(size: 22, weight: .regular))
+                            .foregroundStyle(PortixColors.textSecondary)
+                        Text("本地 Shell 未运行")
+                            .font(PortixTypography.primaryMedium)
+                            .foregroundStyle(PortixColors.textPrimary)
+                        PortixPrimaryButton(
+                            title: "启动本地 Shell",
+                            systemImage: "play.fill"
+                        ) {
+                            session.reconnect()
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            case .connected:
+                EmptyView()
+            }
         }
     }
 
@@ -356,6 +473,15 @@ struct TerminalWorkspaceView: View {
         }
     }
 
+    private func closeConfirmationMessage(
+        for session: TerminalSession
+    ) -> String {
+        if session.capabilities.kind == .localShell {
+            return "“\(session.title)”仍在运行。关闭后将终止本地 Shell 并停止该会话日志。"
+        }
+        return "“\(session.title)”仍处于连接状态。关闭后将断开设备连接并停止该会话日志。"
+    }
+
     private func find(backwards: Bool) {
         guard !findText.isEmpty else {
             findStatus = ""
@@ -369,7 +495,10 @@ private struct TerminalToolbarConnectionStatus: View {
     @ObservedObject var session: TerminalSession
 
     var body: some View {
-        let presentation = TerminalSessionVisualState(state: session.transportState)
+        let presentation = TerminalSessionVisualState(
+            state: session.transportState,
+            kind: session.capabilities.kind
+        )
         HStack(spacing: 6) {
             PortixStatusDot(status: presentation.dotStatus, size: 6)
             PortixStatusText(text: presentation.title, tone: presentation.tone)
@@ -388,7 +517,51 @@ private struct TerminalSessionVisualState {
     let dotStatus: PortixConnectionStatus
     let tone: PortixStatusTone
 
-    init(state: TerminalConnectionState) {
+    init(
+        state: TerminalConnectionState,
+        kind: TerminalTransportKind
+    ) {
+        if kind == .localShell {
+            switch state {
+            case .disconnected:
+                title = "Shell 未运行"
+                systemImage = "terminal"
+                iconSize = 12
+                color = PortixColors.textSecondary
+                dotStatus = .disconnected
+                tone = .secondary
+            case .connecting:
+                title = "正在启动 Shell"
+                systemImage = "ellipsis.circle.fill"
+                iconSize = 12
+                color = PortixColors.warning
+                dotStatus = .connecting
+                tone = .warning
+            case .connected:
+                title = "Shell 已运行"
+                systemImage = "terminal.fill"
+                iconSize = 12
+                color = PortixColors.success
+                dotStatus = .connected
+                tone = .success
+            case .disconnecting:
+                title = "正在关闭 Shell"
+                systemImage = "arrow.triangle.2.circlepath"
+                iconSize = 11
+                color = PortixColors.warning
+                dotStatus = .connecting
+                tone = .warning
+            case .failed:
+                title = "Shell 启动失败"
+                systemImage = "exclamationmark.triangle.fill"
+                iconSize = 11
+                color = PortixColors.errorForeground
+                dotStatus = .failed
+                tone = .error
+            }
+            return
+        }
+
         switch state {
         case .disconnected:
             title = "未连接"
@@ -429,6 +602,31 @@ private struct TerminalSessionVisualState {
     }
 }
 
+private struct LocalShellStatusCard<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        content
+            .padding(24)
+            .frame(width: 360)
+            .background(
+                PortixColors.canvas,
+                in: RoundedRectangle(
+                    cornerRadius: PortixRadius.popover,
+                    style: .continuous
+                )
+            )
+            .overlay {
+                RoundedRectangle(
+                    cornerRadius: PortixRadius.popover,
+                    style: .continuous
+                )
+                .strokeBorder(PortixColors.elevatedBorder, lineWidth: 1)
+            }
+            .shadow(color: Color.black.opacity(0.18), radius: 18, x: 0, y: 8)
+    }
+}
+
 struct TerminalViewportMetrics: Equatable {
     let columns: Int
     let rows: Int
@@ -457,7 +655,10 @@ private struct TerminalTabChip: View {
     @State private var isCloseHovered = false
 
     var body: some View {
-        let presentation = TerminalSessionVisualState(state: session.transportState)
+        let presentation = TerminalSessionVisualState(
+            state: session.transportState,
+            kind: session.capabilities.kind
+        )
 
         HStack(spacing: 6) {
             Button(action: select) {

@@ -689,6 +689,8 @@ private final class AdapterEventRecorder {
         case .error(let failure):
             errors.append(failure)
             timeline.append("error:\(failure.category)")
+        case .exited:
+            break
         }
     }
 }

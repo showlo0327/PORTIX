@@ -3,6 +3,7 @@ import Foundation
 enum TerminalTransportKind: String, Equatable, Sendable {
     case bluetooth
     case ssh
+    case localShell
 }
 
 struct TerminalWindowSize: Equatable, Sendable {
@@ -28,6 +29,12 @@ struct TerminalTransportCapabilities: Equatable, Sendable {
 
     static let ssh = TerminalTransportCapabilities(
         kind: .ssh,
+        supportsResize: true,
+        inputConfiguration: .ssh
+    )
+
+    static let localShell = TerminalTransportCapabilities(
+        kind: .localShell,
         supportsResize: true,
         inputConfiguration: .ssh
     )
@@ -83,6 +90,7 @@ struct SSHConnectionRequest: Sendable {
 enum TerminalConnectionRequest: Sendable {
     case bluetoothSPP(address: String, name: String)
     case ssh(SSHConnectionRequest)
+    case localShell
 
     var kind: TerminalTransportKind {
         switch self {
@@ -90,6 +98,8 @@ enum TerminalConnectionRequest: Sendable {
             return .bluetooth
         case .ssh:
             return .ssh
+        case .localShell:
+            return .localShell
         }
     }
 
@@ -99,6 +109,8 @@ enum TerminalConnectionRequest: Sendable {
             return name
         case .ssh(let request):
             return request.displayName
+        case .localShell:
+            return "本地终端"
         }
     }
 
@@ -108,6 +120,8 @@ enum TerminalConnectionRequest: Sendable {
             return address
         case .ssh(let request):
             return request.logIdentifier
+        case .localShell:
+            return "local://shell"
         }
     }
 }
@@ -226,6 +240,11 @@ enum TerminalConnectionState: Equatable, Sendable {
             return false
         }
     }
+
+    var isFailed: Bool {
+        if case .failed = self { return true }
+        return false
+    }
 }
 
 enum TerminalTransportEvent: Sendable {
@@ -233,6 +252,50 @@ enum TerminalTransportEvent: Sendable {
     case received(Data, Date)
     case sent(Data, Date)
     case error(TerminalTransportFailure)
+    case exited(LocalShellExitStatus)
+}
+
+struct LocalShellExitStatus: Equatable, Sendable {
+    enum Reason: Equatable, Sendable {
+        case exited(code: Int32)
+        case signaled(signal: Int32)
+        case unknown
+    }
+
+    let reason: Reason
+
+    init(waitStatus: Int32) {
+        let signal = waitStatus & 0x7F
+        if signal == 0 {
+            reason = .exited(code: (waitStatus >> 8) & 0xFF)
+        } else if signal != 0x7F {
+            reason = .signaled(signal: signal)
+        } else {
+            reason = .unknown
+        }
+    }
+
+    init(reason: Reason) {
+        self.reason = reason
+    }
+
+    var isSuccessful: Bool {
+        if case .exited(let code) = reason {
+            return code == 0
+        }
+        return false
+    }
+
+    var summary: String {
+        switch reason {
+        case .exited(let code):
+            return "退出代码 \(code)"
+        case .signaled(let signal):
+            return "被信号 \(signal) 终止"
+        case .unknown:
+            return "退出状态未知"
+        }
+    }
 }
 
 @MainActor

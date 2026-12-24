@@ -13,6 +13,7 @@ final class TerminalSession: ObservableObject, Identifiable {
     @Published private(set) var deviceName = "未连接设备"
     @Published private(set) var rxBytes = 0
     @Published private(set) var txBytes = 0
+    @Published private(set) var localShellExitStatus: LocalShellExitStatus?
     @Published var lastError: String?
     @Published var scrollState: TerminalScrollState = .following
 
@@ -57,6 +58,7 @@ final class TerminalSession: ObservableObject, Identifiable {
 
     func connect(to request: TerminalConnectionRequest) {
         guard !transportState.isBusy, !transportState.isConnected else { return }
+        localShellExitStatus = nil
         prepareIdentity(for: request)
         lastError = nil
         transport.connect(to: request)
@@ -66,6 +68,10 @@ final class TerminalSession: ObservableObject, Identifiable {
         guard transport.canReconnect else {
             lastError = "当前标签页没有可重连的历史设备。"
             return
+        }
+        if capabilities.kind == .localShell {
+            localShellExitStatus = nil
+            lastError = nil
         }
         transport.reconnect()
     }
@@ -154,6 +160,8 @@ final class TerminalSession: ObservableObject, Identifiable {
             return "RFCOMM 通道尚未打开，无法发送命令。"
         case .ssh:
             return "SSH 通道尚未连接，无法发送命令。"
+        case .localShell:
+            return "本地 Shell 尚未运行，无法发送命令。"
         }
     }
 
@@ -163,6 +171,8 @@ final class TerminalSession: ObservableObject, Identifiable {
             return "RFCOMM 通道尚未打开，无法发送数据。"
         case .ssh:
             return "SSH 通道尚未连接，无法发送数据。"
+        case .localShell:
+            return "本地 Shell 尚未运行，无法发送数据。"
         }
     }
 
@@ -172,6 +182,8 @@ final class TerminalSession: ObservableObject, Identifiable {
             return "RFCOMM 写入请求失败。"
         case .ssh:
             return "SSH 写入请求失败。"
+        case .localShell:
+            return "本地 Shell 输入写入失败。"
         }
     }
 
@@ -191,6 +203,7 @@ final class TerminalSession: ObservableObject, Identifiable {
             transportState = state
             if case .connected(let info) = state {
                 lastError = nil
+                localShellExitStatus = nil
                 if info.kind == .bluetooth, let address = deviceAddress {
                     onConnected?(address, deviceName)
                 }
@@ -212,6 +225,11 @@ final class TerminalSession: ObservableObject, Identifiable {
 
         case .error(let failure):
             lastError = failure.message
+
+        case .exited(let status):
+            guard capabilities.kind == .localShell else { return }
+            localShellExitStatus = status
+            lastError = nil
         }
     }
 
@@ -244,6 +262,13 @@ final class TerminalSession: ObservableObject, Identifiable {
                 return .resolvingSDP
             }
         case .connected(let info):
+            if info.kind == .localShell {
+                return .connected(
+                    channelID: 0,
+                    mtu: 0,
+                    compatibilityFallback: false
+                )
+            }
             return .connected(
                 channelID: UInt8(clamping: info.channelIdentifier ?? 0),
                 mtu: info.mtu ?? 0,

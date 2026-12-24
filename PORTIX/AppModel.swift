@@ -101,9 +101,19 @@ final class AppModel: ObservableObject {
     }
 
     private func createInitialTab() {
-        let session = makeSession(title: "新终端")
-        tabs = [session]
+        _ = newLocalShellSession()
+    }
+
+    @discardableResult
+    func newLocalShellSession() -> TerminalSession {
+        let session = makeSession(
+            title: "本地终端",
+            transportKind: .localShell
+        )
+        tabs.append(session)
         activeTabID = session.id
+        session.connect(to: .localShell)
+        return session
     }
 
     private func makeSession(
@@ -116,8 +126,17 @@ final class AppModel: ObservableObject {
             transport = BluetoothTerminalTransportAdapter()
         case .ssh:
             transport = SSHTerminalTransportAdapter()
+        case .localShell:
+            transport = LocalShellTransport()
         }
         let session = TerminalSession(title: title, transport: transport)
+        if transportKind == .localShell {
+            session.onTransportStateChanged = { [weak self] state in
+                if case .failed(let failure) = state {
+                    self?.errorMessage = failure.portixDisplayMessage
+                }
+            }
+        }
         session.onConnected = { [weak self] address, name in
             self?.didConnect(address: address, name: name)
         }
