@@ -45,6 +45,8 @@ struct AppTopBar: View {
 
     let isSidebarVisible: Bool
     @Binding var moreMenuPresented: Bool
+    @Binding var themeMenuPresented: Bool
+    @Binding var sessionLogMenuPresented: Bool
     let toggleSidebar: () -> Void
 
     var body: some View {
@@ -72,7 +74,10 @@ struct AppTopBar: View {
             ) {}
 
             if let session = model.activeSession {
-                SessionLogToolbarMenu(session: session)
+                SessionLogToolbarMenu(
+                    session: session,
+                    isPresented: $sessionLogMenuPresented
+                )
                     .environmentObject(model)
             } else {
                 PortixToolbarButton(
@@ -129,29 +134,13 @@ struct AppTopBar: View {
     }
 
     private var themeMenu: some View {
-        PortixMenuButton(
+        PortixToolbarButton(
             systemImage: themeSymbol,
             title: "主题",
+            isActive: themeMenuPresented,
             help: "切换 PORTIX 外观：\(themeTitle)"
         ) {
-            themeOption(.system, title: "跟随系统", systemImage: "circle.lefthalf.filled")
-            themeOption(.light, title: "浅色", systemImage: "sun.max")
-            themeOption(.dark, title: "深色", systemImage: "moon")
-        }
-    }
-
-    private func themeOption(
-        _ mode: PortixThemeMode,
-        title: String,
-        systemImage: String
-    ) -> some View {
-        Button {
-            themeStore.select(mode)
-        } label: {
-            Label(
-                title,
-                systemImage: themeStore.mode == mode ? "checkmark" : systemImage
-            )
+            themeMenuPresented.toggle()
         }
     }
 
@@ -224,6 +213,51 @@ struct AppMoreMenuContent: View {
     }
 }
 
+struct AppThemeMenuContent: View {
+    @EnvironmentObject private var themeStore: PortixThemeStore
+    let dismiss: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            themeRow(.system, title: "跟随系统", systemImage: "circle.lefthalf.filled")
+            themeRow(.light, title: "浅色", systemImage: "sun.max")
+            themeRow(.dark, title: "深色", systemImage: "moon")
+        }
+        .padding(6)
+        .background(
+            PortixColors.surface,
+            in: RoundedRectangle(
+                cornerRadius: PortixRadius.popover,
+                style: .continuous
+            )
+        )
+        .overlay {
+            RoundedRectangle(
+                cornerRadius: PortixRadius.popover,
+                style: .continuous
+            )
+            .strokeBorder(PortixColors.elevatedBorder, lineWidth: 1)
+        }
+        .shadow(color: Color.black.opacity(0.24), radius: 18, x: 0, y: 8)
+    }
+
+    private func themeRow(
+        _ mode: PortixThemeMode,
+        title: String,
+        systemImage: String
+    ) -> some View {
+        let isSelected = themeStore.mode == mode
+        return AppMoreMenuRow(
+            title: title,
+            systemImage: isSelected ? "checkmark" : systemImage,
+            isSelected: isSelected
+        ) {
+            dismiss()
+            themeStore.select(mode)
+        }
+    }
+}
+
 private struct AppMoreMenuSessionActions: View {
     @ObservedObject var session: TerminalSession
     let dismiss: () -> Void
@@ -277,7 +311,7 @@ private struct AppMoreMenuSessionActions: View {
     }
 }
 
-private struct AppMoreMenuSectionTitle: View {
+struct AppMoreMenuSectionTitle: View {
     let title: String
 
     var body: some View {
@@ -290,7 +324,7 @@ private struct AppMoreMenuSectionTitle: View {
     }
 }
 
-private struct AppMoreMenuRow: View {
+struct AppMoreMenuRow: View {
     let title: String
     let systemImage: String
     var isSelected = false

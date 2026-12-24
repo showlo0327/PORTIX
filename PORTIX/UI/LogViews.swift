@@ -8,76 +8,114 @@ struct LogSettingsView: View {
     @State private var saveError: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: BCSpace.x4) {
-            VStack(alignment: .leading, spacing: BCSpace.x1) {
-                Label("会话日志设置", systemImage: "record.circle")
-                    .font(BCFont.primaryMedium)
-                Text("设置会话日志的保存位置")
-                    .font(BCFont.caption)
-                    .foregroundStyle(BCColor.secondaryText)
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(spacing: PortixSpacing.x3) {
+                Image(systemName: "record.circle")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(PortixColors.accentForeground)
+                    .frame(width: 38, height: 38)
+                    .background(
+                        PortixColors.activeBackground,
+                        in: RoundedRectangle(
+                            cornerRadius: PortixRadius.control,
+                            style: .continuous
+                        )
+                    )
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("会话日志设置")
+                        .font(PortixTypography.sheetTitle)
+                        .foregroundStyle(PortixColors.textPrimary)
+                    Text("设置会话日志的保存位置")
+                        .font(PortixTypography.caption)
+                        .foregroundStyle(PortixColors.textSecondary)
+                }
             }
 
-            Divider()
+            PortixDivider()
 
             pathSection
 
             Text("默认文件名：设备名称_年月日_时分秒.log")
-                .font(BCFont.caption)
-                .foregroundStyle(BCColor.secondaryText)
+                .font(PortixTypography.caption)
+                .foregroundStyle(PortixColors.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
 
             if let saveError {
                 Label(saveError, systemImage: "exclamationmark.triangle.fill")
-                    .font(BCFont.status)
-                    .foregroundStyle(.red)
+                    .font(PortixTypography.caption)
+                    .foregroundStyle(PortixColors.errorForeground)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
             Spacer(minLength: 0)
 
-            HStack {
+            HStack(spacing: PortixSpacing.x2) {
                 Spacer()
-                Button("取消") {
+                PortixLogSecondaryButton(title: "取消") {
                     dismiss()
                 }
                 .keyboardShortcut(.cancelAction)
 
-                Button("确定") {
+                PortixPrimaryButton(
+                    title: "确定",
+                    systemImage: "checkmark"
+                ) {
                     save()
                 }
                 .keyboardShortcut(.defaultAction)
-                .buttonStyle(.borderedProminent)
             }
         }
-        .padding(BCSpace.x6)
-        .frame(width: 520, alignment: .topLeading)
+        .padding(24)
+        .frame(width: 520, height: 330, alignment: .topLeading)
+        .background(PortixColors.canvas)
         .onAppear {
             selectedFolderURL = model.logFolderURL
         }
     }
 
     private var pathSection: some View {
-        VStack(alignment: .leading, spacing: BCSpace.x2) {
+        VStack(alignment: .leading, spacing: 10) {
             sectionTitle("保存位置")
             Text(currentFolderURL.path)
-                .font(BCFont.monospacedMetadata)
-                .foregroundStyle(BCColor.secondaryText)
+                .font(PortixTypography.monospacedMetadata)
+                .foregroundStyle(PortixColors.textSecondary)
                 .textSelection(.enabled)
                 .lineLimit(3)
                 .truncationMode(.middle)
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    PortixColors.surface,
+                    in: RoundedRectangle(
+                        cornerRadius: PortixRadius.control,
+                        style: .continuous
+                    )
+                )
+                .overlay {
+                    RoundedRectangle(
+                        cornerRadius: PortixRadius.control,
+                        style: .continuous
+                    )
+                    .strokeBorder(PortixColors.border, lineWidth: 1)
+                }
             HStack(spacing: BCSpace.x2) {
-                Button("选择文件夹…") {
+                PortixToolbarButton(
+                    systemImage: "folder",
+                    title: "选择文件夹…"
+                ) {
                     if let selected = model.pickLogFolder(startingAt: currentFolderURL) {
                         selectedFolderURL = selected
                         saveError = nil
                     }
                 }
-                Button("恢复默认") {
+                PortixToolbarButton(
+                    systemImage: "arrow.counterclockwise",
+                    title: "恢复默认"
+                ) {
                     selectedFolderURL = model.defaultLogFolderURL
                     saveError = nil
                 }
             }
-            .controlSize(.small)
         }
     }
 
@@ -96,8 +134,42 @@ struct LogSettingsView: View {
 
     private func sectionTitle(_ title: String) -> some View {
         Text(title)
-            .font(BCFont.sectionHeader)
-            .foregroundStyle(BCColor.secondaryText)
+            .font(PortixTypography.sectionHeader)
+            .foregroundStyle(PortixColors.textSecondary)
+    }
+}
+
+private struct PortixLogSecondaryButton: View {
+    let title: String
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(PortixTypography.primaryButton)
+                .foregroundStyle(PortixColors.textPrimary)
+                .padding(.horizontal, 14)
+                .frame(height: PortixMetrics.primaryButtonHeight)
+                .background(
+                    isHovered
+                        ? PortixColors.textPrimary.opacity(0.07)
+                        : PortixColors.surface,
+                    in: RoundedRectangle(
+                        cornerRadius: PortixRadius.control,
+                        style: .continuous
+                    )
+                )
+                .overlay {
+                    RoundedRectangle(
+                        cornerRadius: PortixRadius.control,
+                        style: .continuous
+                    )
+                    .strokeBorder(PortixColors.border, lineWidth: 1)
+                }
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
     }
 }
 

@@ -165,26 +165,78 @@ private struct TerminalPromptMark: Shape {
 }
 
 struct SessionLogToolbarMenu: View {
-    @EnvironmentObject private var model: AppModel
     @ObservedObject var logger: SessionLogger
+    @Binding var isPresented: Bool
 
-    init(session: TerminalSession) {
+    init(session: TerminalSession, isPresented: Binding<Bool>) {
         self.logger = session.logger
+        self._isPresented = isPresented
     }
 
     var body: some View {
-        PortixMenuButton(
+        PortixToolbarButton(
             systemImage: logger.isLogging ? "record.circle.fill" : "record.circle",
             title: "会话日志",
-            isActive: logger.isLogging,
+            isActive: isPresented,
             help: logger.isLogging ? "会话日志正在记录" : "开启会话日志或打开日志设置"
         ) {
-            Button(logger.isLogging ? "关闭会话日志" : "开启会话日志") {
+            isPresented.toggle()
+        }
+    }
+}
+
+struct SessionLogMenuContent: View {
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject var logger: SessionLogger
+    let dismiss: () -> Void
+
+    init(session: TerminalSession, dismiss: @escaping () -> Void) {
+        self.logger = session.logger
+        self.dismiss = dismiss
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if logger.isLogging && logger.isPaused {
+                AppMoreMenuSectionTitle(title: "日志记录已暂停")
+            }
+
+            AppMoreMenuRow(
+                title: logger.isLogging ? "关闭会话日志" : "开启会话日志",
+                systemImage: logger.isLogging ? "stop.circle.fill" : "record.circle"
+            ) {
+                dismiss()
                 model.toggleLoggingForActiveSession()
             }
-            Button("会话日志设置") {
-                model.isLogSettingsPresented = true
+
+            PortixDivider()
+                .padding(.vertical, 4)
+
+            AppMoreMenuRow(
+                title: "会话日志设置…",
+                systemImage: "gearshape"
+            ) {
+                dismiss()
+                DispatchQueue.main.async {
+                    model.isLogSettingsPresented = true
+                }
             }
         }
+        .padding(6)
+        .background(
+            PortixColors.surface,
+            in: RoundedRectangle(
+                cornerRadius: PortixRadius.popover,
+                style: .continuous
+            )
+        )
+        .overlay {
+            RoundedRectangle(
+                cornerRadius: PortixRadius.popover,
+                style: .continuous
+            )
+            .strokeBorder(PortixColors.elevatedBorder, lineWidth: 1)
+        }
+        .shadow(color: Color.black.opacity(0.24), radius: 18, x: 0, y: 8)
     }
 }

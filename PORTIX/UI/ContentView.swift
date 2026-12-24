@@ -8,6 +8,8 @@ struct ContentView: View {
     @State private var terminalViewportMetrics: TerminalViewportMetrics?
     @State private var isAddConnectionMenuPresented = false
     @State private var isMoreMenuPresented = false
+    @State private var isThemeMenuPresented = false
+    @State private var isSessionLogMenuPresented = false
 
     private let sidebarWidthRange = PortixMetrics.sidebarMinWidth...PortixMetrics.sidebarMaxWidth
 
@@ -15,12 +17,14 @@ struct ContentView: View {
         ZStack(alignment: .topLeading) {
             shellContent
 
-            if (isAddConnectionMenuPresented && isSidebarVisible) || isMoreMenuPresented {
+            if (isAddConnectionMenuPresented && isSidebarVisible)
+                || isMoreMenuPresented
+                || isThemeMenuPresented
+                || isSessionLogMenuPresented {
                 Color.black.opacity(0.001)
                     .contentShape(Rectangle())
                     .onTapGesture {
-                        isAddConnectionMenuPresented = false
-                        isMoreMenuPresented = false
+                        dismissTopBarMenus()
                     }
                     .zIndex(50)
                     .accessibilityHidden(true)
@@ -45,6 +49,28 @@ struct ContentView: View {
                 .frame(width: 236)
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(.trailing, PortixMetrics.topBarHorizontalPadding)
+                .padding(.top, PortixMetrics.topBarHeight + 6)
+                .zIndex(52)
+            }
+
+            if isThemeMenuPresented {
+                AppThemeMenuContent {
+                    isThemeMenuPresented = false
+                }
+                .frame(width: 188)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.trailing, 84)
+                .padding(.top, PortixMetrics.topBarHeight + 6)
+                .zIndex(52)
+            }
+
+            if isSessionLogMenuPresented, let session = model.activeSession {
+                SessionLogMenuContent(session: session) {
+                    isSessionLogMenuPresented = false
+                }
+                .frame(width: 220)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.trailing, 156)
                 .padding(.top, PortixMetrics.topBarHeight + 6)
                 .zIndex(52)
             }
@@ -89,6 +115,8 @@ struct ContentView: View {
             AppTopBar(
                 isSidebarVisible: isSidebarVisible,
                 moreMenuPresented: $isMoreMenuPresented,
+                themeMenuPresented: $isThemeMenuPresented,
+                sessionLogMenuPresented: $isSessionLogMenuPresented,
                 toggleSidebar: toggleSidebar
             )
 
@@ -118,9 +146,15 @@ struct ContentView: View {
     }
 
     private func toggleSidebar() {
+        dismissTopBarMenus()
+        isSidebarVisible.toggle()
+    }
+
+    private func dismissTopBarMenus() {
         isAddConnectionMenuPresented = false
         isMoreMenuPresented = false
-        isSidebarVisible.toggle()
+        isThemeMenuPresented = false
+        isSessionLogMenuPresented = false
     }
 
     private func connectBluetoothFromMenu() {

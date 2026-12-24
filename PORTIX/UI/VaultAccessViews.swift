@@ -70,30 +70,22 @@ private struct VaultSetupView: View {
 
             VaultInlineMessage(text: vaultSession.errorMessage)
 
-            Button(action: submit) {
-                HStack(spacing: 8) {
-                    if vaultSession.isProcessing {
-                        ProgressView()
-                            .controlSize(.small)
-                    }
-                    Text(vaultSession.isProcessing ? "正在创建密码库…" : "创建并解锁")
-                }
-                .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            .disabled(
-                vaultSession.isProcessing
+            PortixPrimaryButton(
+                title: vaultSession.isProcessing ? "正在创建密码库…" : "创建并解锁",
+                systemImage: vaultSession.isProcessing ? "hourglass" : "lock.open.fill",
+                isDisabled: vaultSession.isProcessing
                     || password.isEmpty
-                    || confirmation.isEmpty
+                    || confirmation.isEmpty,
+                isFullWidth: true,
+                action: submit
             )
 
             Text("主密码不会保存，也无法找回。每次启动 PORTIX 都需要重新输入。")
-                .font(BCFont.caption)
-                .foregroundStyle(BCColor.secondaryText)
+                .font(PortixTypography.caption)
+                .foregroundStyle(PortixColors.textSecondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 8)
+                .frame(maxWidth: .infinity)
         }
         .onAppear {
             focusedField = .password
@@ -126,38 +118,32 @@ private struct VaultUnlockView: View {
 
     var body: some View {
         VaultAccessLayout(
-            systemImage: "lock.fill",
-            title: "解锁 PORTIX",
+            systemImage: "lock.shield.fill",
+            title: "PORTIX已锁定",
             subtitle: "输入主密码以访问本地设备和已保存的 SSH 设备密码。"
         ) {
             VaultSecureField(
                 label: "PORTIX 主密码",
-                prompt: "输入主密码",
+                prompt: "",
                 text: $password
             )
             .focused($isPasswordFocused)
 
             VaultInlineMessage(text: vaultSession.errorMessage)
 
-            Button(action: submit) {
-                HStack(spacing: 8) {
-                    if vaultSession.isProcessing {
-                        ProgressView()
-                            .controlSize(.small)
-                    }
-                    Text(vaultSession.isProcessing ? "正在解锁…" : "解锁")
-                }
-                .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            .disabled(vaultSession.isProcessing || password.isEmpty)
+            PortixPrimaryButton(
+                title: vaultSession.isProcessing ? "正在解锁…" : "解锁",
+                systemImage: vaultSession.isProcessing ? "hourglass" : "lock.open.fill",
+                isDisabled: vaultSession.isProcessing || password.isEmpty,
+                isFullWidth: true,
+                action: submit
+            )
 
             Text("密码库会在退出 PORTIX 时重新锁定。")
-                .font(BCFont.caption)
-                .foregroundStyle(BCColor.secondaryText)
+                .font(PortixTypography.caption)
+                .foregroundStyle(PortixColors.textSecondary)
                 .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity)
         }
         .onAppear {
             isPasswordFocused = true
@@ -188,51 +174,73 @@ private struct VaultAccessLayout<Content: View>: View {
 
     var body: some View {
         ZStack {
-            BCColor.window
+            PortixColors.background
                 .ignoresSafeArea()
 
-            RadialGradient(
-                colors: [
-                    Color.accentColor.opacity(0.11),
-                    Color.accentColor.opacity(0.025),
-                    Color.clear
-                ],
-                center: .top,
-                startRadius: 10,
-                endRadius: 430
-            )
-            .ignoresSafeArea()
+            VStack(spacing: 0) {
+                VaultLockMark(systemImage: systemImage)
 
-            VStack(spacing: 22) {
-                VStack(spacing: 12) {
-                    Image(systemName: systemImage)
-                        .font(.system(size: 25, weight: .semibold))
-                        .foregroundStyle(Color.accentColor)
-                        .frame(width: 54, height: 54)
-                        .background(
-                            Color.accentColor.opacity(0.11),
-                            in: RoundedRectangle(cornerRadius: 14)
-                        )
+                Text(title)
+                    .font(.system(size: 24, weight: .semibold))
+                    .foregroundStyle(PortixColors.textPrimary)
+                    .padding(.top, 18)
 
-                    VStack(spacing: 6) {
-                        Text(title)
-                            .font(.system(size: 23, weight: .semibold))
-                            .foregroundStyle(BCColor.primaryText)
-                        Text(subtitle)
-                            .font(BCFont.primary)
-                            .foregroundStyle(BCColor.secondaryText)
-                            .multilineTextAlignment(.center)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
+                Text(subtitle)
+                    .font(PortixTypography.primary)
+                    .foregroundStyle(PortixColors.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: 360)
+                    .padding(.top, 8)
 
                 VStack(alignment: .leading, spacing: 14) {
                     content
                 }
-                .frame(width: 342)
+                .frame(width: 360)
+                .padding(.top, 26)
+            }
+            .padding(32)
+            .background(
+                PortixColors.chrome,
+                in: RoundedRectangle(
+                    cornerRadius: 12,
+                    style: .continuous
+                )
+            )
+            .overlay {
+                RoundedRectangle(
+                    cornerRadius: 12,
+                    style: .continuous
+                )
+                .strokeBorder(PortixColors.border, lineWidth: 1)
             }
             .padding(40)
         }
+    }
+}
+
+private struct VaultLockMark: View {
+    let systemImage: String
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 17, style: .continuous)
+                .fill(PortixColors.surface)
+                .frame(width: 68, height: 68)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 17, style: .continuous)
+                        .strokeBorder(
+                            PortixColors.accentForeground.opacity(0.48),
+                            lineWidth: 1
+                        )
+                }
+
+            Image(systemName: systemImage)
+                .font(.system(size: 28, weight: .semibold))
+                .symbolRenderingMode(.monochrome)
+                .foregroundStyle(PortixColors.accentForeground)
+        }
+        .accessibilityHidden(true)
     }
 }
 
@@ -242,13 +250,32 @@ private struct VaultSecureField: View {
     @Binding var text: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 7) {
             Text(label)
-                .font(BCFont.status)
-                .foregroundStyle(BCColor.primaryText)
-            SecureField(prompt, text: $text)
-                .textFieldStyle(.roundedBorder)
-                .controlSize(.large)
+                .font(PortixTypography.caption.weight(.medium))
+                .foregroundStyle(PortixColors.textSecondary)
+
+            SecureField("", text: $text, prompt: Text(prompt))
+                .textFieldStyle(.plain)
+                .font(PortixTypography.primary)
+                .foregroundStyle(PortixColors.textPrimary)
+                .tint(PortixColors.accentForeground)
+                .padding(.horizontal, 12)
+                .frame(height: 40)
+                .background(
+                    PortixColors.surface,
+                    in: RoundedRectangle(
+                        cornerRadius: PortixRadius.control,
+                        style: .continuous
+                    )
+                )
+                .overlay {
+                    RoundedRectangle(
+                        cornerRadius: PortixRadius.control,
+                        style: .continuous
+                    )
+                    .strokeBorder(PortixColors.border, lineWidth: 1)
+                }
         }
     }
 }
@@ -259,8 +286,8 @@ private struct VaultInlineMessage: View {
     var body: some View {
         if let text, !text.isEmpty {
             Label(text, systemImage: "exclamationmark.circle.fill")
-                .font(BCFont.status)
-                .foregroundStyle(.red)
+                .font(PortixTypography.caption)
+                .foregroundStyle(PortixColors.errorForeground)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -271,14 +298,15 @@ private struct VaultLoadingView: View {
 
     var body: some View {
         ZStack {
-            BCColor.window
+            PortixColors.background
                 .ignoresSafeArea()
             VStack(spacing: 14) {
                 ProgressView()
                     .controlSize(.regular)
+                    .tint(PortixColors.accentForeground)
                 Text(message)
-                    .font(BCFont.primary)
-                    .foregroundStyle(BCColor.secondaryText)
+                    .font(PortixTypography.primary)
+                    .foregroundStyle(PortixColors.textSecondary)
             }
         }
     }
@@ -289,24 +317,27 @@ private struct VaultLoadErrorView: View {
 
     var body: some View {
         ZStack {
-            BCColor.window
+            PortixColors.background
                 .ignoresSafeArea()
             VStack(spacing: 16) {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: 28, weight: .semibold))
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(PortixColors.error)
                 Text("无法打开密码库")
                     .font(.system(size: 21, weight: .semibold))
+                    .foregroundStyle(PortixColors.textPrimary)
                 Text(vaultSession.errorMessage ?? "本地密码库数据暂时无法读取。")
-                    .font(BCFont.primary)
-                    .foregroundStyle(BCColor.secondaryText)
+                    .font(PortixTypography.primary)
+                    .foregroundStyle(PortixColors.textSecondary)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: 360)
-                Button("重试") {
+                PortixPrimaryButton(
+                    title: "重试",
+                    systemImage: "arrow.clockwise"
+                ) {
                     vaultSession.prepare()
                 }
-                .buttonStyle(.borderedProminent)
             }
             .padding(40)
         }

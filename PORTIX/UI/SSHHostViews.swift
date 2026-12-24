@@ -360,10 +360,16 @@ struct SSHHostDetailView: View {
                 HStack(spacing: BCSpace.x4) {
                     Image(systemName: host.isEnabled ? "server.rack" : "pause.circle.fill")
                         .font(.system(size: 25, weight: .medium))
-                        .foregroundStyle(host.isEnabled ? Color.accentColor : BCColor.tertiaryText)
+                        .foregroundStyle(
+                            host.isEnabled
+                                ? PortixColors.accentForeground
+                                : PortixColors.textSecondary
+                        )
                         .frame(width: 52, height: 52)
                         .background(
-                            Color.accentColor.opacity(host.isEnabled ? 0.11 : 0.04),
+                            host.isEnabled
+                                ? PortixColors.activeBackground
+                                : PortixColors.surface,
                             in: RoundedRectangle(cornerRadius: 12)
                         )
                     VStack(alignment: .leading, spacing: 4) {
@@ -382,11 +388,13 @@ struct SSHHostDetailView: View {
                             .textSelection(.enabled)
                     }
                     Spacer()
-                    Button("连接") {
+                    PortixPrimaryButton(
+                        title: "连接",
+                        systemImage: "network",
+                        isDisabled: !host.isEnabled
+                    ) {
                         connect(host)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!host.isEnabled)
                 }
 
                 Divider()
