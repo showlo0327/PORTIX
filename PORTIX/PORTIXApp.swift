@@ -4,23 +4,15 @@ import SwiftUI
 @main
 struct PORTIXApp: App {
     @StateObject private var coordinator = AppCoordinator()
-
-    init() {
-        switch ProcessInfo.processInfo.environment["PORTIX_APPEARANCE"] {
-        case "dark":
-            NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
-        case "light":
-            NSApplication.shared.appearance = NSAppearance(named: .aqua)
-        default:
-            break
-        }
-    }
+    @StateObject private var themeStore = PortixThemeStore()
 
     var body: some Scene {
         WindowGroup {
             AppRootView()
                 .environmentObject(coordinator)
                 .environmentObject(coordinator.vaultSession)
+                .environmentObject(themeStore)
+                .preferredColorScheme(themeStore.mode.preferredColorScheme)
                 .frame(minWidth: 980, minHeight: 620)
                 .onReceive(NotificationCenter.default.publisher(
                     for: NSApplication.willTerminateNotification
@@ -28,6 +20,7 @@ struct PORTIXApp: App {
                     coordinator.shutdown()
                 }
         }
+        .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1_280, height: 800)
         .commands {
             CommandGroup(replacing: .appInfo) {

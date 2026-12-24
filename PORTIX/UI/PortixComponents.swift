@@ -167,6 +167,100 @@ struct PortixToolbarButton: View {
     }
 }
 
+struct PortixMenuButton<Content: View>: View {
+    let systemImage: String
+    let title: String
+    var isActive: Bool = false
+    var isDisabled: Bool = false
+    var help: String?
+    let content: Content
+
+    @State private var isHovered = false
+
+    init(
+        systemImage: String,
+        title: String,
+        isActive: Bool = false,
+        isDisabled: Bool = false,
+        help: String? = nil,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.systemImage = systemImage
+        self.title = title
+        self.isActive = isActive
+        self.isDisabled = isDisabled
+        self.help = help
+        self.content = content()
+    }
+
+    var body: some View {
+        Menu {
+            content
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: systemImage)
+                    .font(.system(size: PortixIconSize.regular, weight: .medium))
+                    .symbolRenderingMode(.monochrome)
+                Text(title)
+                    .font(PortixTypography.toolbarButton)
+                    .lineLimit(1)
+            }
+            .foregroundStyle(foregroundColor)
+            .padding(.horizontal, PortixMetrics.toolbarButtonHorizontalPadding)
+            .frame(height: PortixMetrics.toolbarButtonHeight)
+            .background {
+                RoundedRectangle(
+                    cornerRadius: PortixRadius.toolbarButton,
+                    style: .continuous
+                )
+                .fill(isActive ? PortixColors.activeBackground : PortixColors.surface)
+                .overlay {
+                    RoundedRectangle(
+                        cornerRadius: PortixRadius.toolbarButton,
+                        style: .continuous
+                    )
+                    .fill(
+                        foregroundColor.opacity(
+                            isHovered && !isDisabled ? 0.06 : 0
+                        )
+                    )
+                }
+            }
+            .overlay {
+                RoundedRectangle(
+                    cornerRadius: PortixRadius.toolbarButton,
+                    style: .continuous
+                )
+                .strokeBorder(
+                    isActive ? PortixColors.accentForeground : PortixColors.border,
+                    lineWidth: 1
+                )
+            }
+            .contentShape(
+                RoundedRectangle(
+                    cornerRadius: PortixRadius.toolbarButton,
+                    style: .continuous
+                )
+            )
+            .opacity(isDisabled ? 0.52 : 1)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .disabled(isDisabled)
+        .onHover { isHovered = $0 }
+        .help(help ?? title)
+        .accessibilityLabel(title)
+    }
+
+    private var foregroundColor: Color {
+        if isDisabled {
+            return PortixColors.textSecondary
+        }
+        return isActive ? PortixColors.accentForeground : PortixColors.textPrimary
+    }
+}
+
 private struct PortixToolbarButtonStyle: ButtonStyle {
     let isActive: Bool
     let isHovered: Bool

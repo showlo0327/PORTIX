@@ -37,6 +37,7 @@ private enum UnifiedSidebarItem: Identifiable {
 struct UnifiedDeviceSidebarContent: View {
     @ObservedObject var model: AppModel
     @ObservedObject var sshManager: SSHHostManagementModel
+    var showsBrandHeader = true
 
     @State private var selection: UnifiedDeviceSelection?
     @State private var deviceEditor: DeviceEditorContext?
@@ -48,8 +49,10 @@ struct UnifiedDeviceSidebarContent: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            brandHeader
-            Divider()
+            if showsBrandHeader {
+                brandHeader
+                Divider()
+            }
             sidebarControls
             Divider()
             deviceList

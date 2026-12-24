@@ -272,6 +272,8 @@ enum PortixMetrics {
     static let topBarHeight: CGFloat = 48
     static let statusBarHeight: CGFloat = 28
     static let sidebarDefaultWidth: CGFloat = 272
+    static let sidebarMinWidth: CGFloat = 240
+    static let sidebarMaxWidth: CGFloat = 320
     static let tabBarHeight: CGFloat = 38
     static let terminalToolbarHeight: CGFloat = 45
     static let deviceRowHeight: CGFloat = 48
@@ -282,6 +284,9 @@ enum PortixMetrics {
     static let statusDotSize: CGFloat = 7
     static let primaryButtonHorizontalPadding: CGFloat = 14
     static let toolbarButtonHorizontalPadding: CGFloat = 11
+    static let topBarHorizontalPadding: CGFloat = 12
+    static let windowControlsClearance: CGFloat = 76
+    static let sidebarResizeHitWidth: CGFloat = 8
 }
 
 enum PortixIconSize {
@@ -294,6 +299,7 @@ enum PortixIconSize {
 /// Uses system UI fonts and SF Mono only. No external font bundle is required.
 enum PortixTypography {
     static let brandTitle = Font.system(size: 14, weight: .semibold)
+    static let brandMark = Font.system(size: 12, weight: .bold, design: .monospaced)
     static let brandSubtitle = Font.system(size: 10, weight: .regular)
     static let sheetTitle = Font.system(size: 17, weight: .semibold)
     static let primary = Font.system(size: 13, weight: .regular)

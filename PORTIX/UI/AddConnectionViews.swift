@@ -11,13 +11,13 @@ struct AddConnectionToolbarButton: View {
     }
 
     var body: some View {
-        Button {
+        PortixToolbarButton(
+            systemImage: "plus",
+            title: "添加连接",
+            help: "添加连接"
+        ) {
             showsPopover.toggle()
-        } label: {
-            Image(systemName: "plus")
         }
-        .help("添加连接")
-        .accessibilityLabel("添加连接")
         .popover(isPresented: $showsPopover, arrowEdge: .bottom) {
             AddConnectionPopover(
                 connectBluetooth: {
@@ -57,30 +57,19 @@ struct SessionLogToolbarMenu: View {
     }
 
     var body: some View {
-        Menu {
+        PortixMenuButton(
+            systemImage: logger.isLogging ? "record.circle.fill" : "record.circle",
+            title: "会话日志",
+            isActive: logger.isLogging,
+            help: logger.isLogging ? "会话日志正在记录" : "开启会话日志或打开日志设置"
+        ) {
             Button(logger.isLogging ? "关闭会话日志" : "开启会话日志") {
                 model.toggleLoggingForActiveSession()
             }
             Button("会话日志设置") {
                 model.isLogSettingsPresented = true
             }
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: logger.isLogging ? "record.circle.fill" : "record.circle")
-                    .symbolRenderingMode(.hierarchical)
-                Text("会话日志")
-                if logger.isLogging {
-                    Circle()
-                        .fill(logger.isPaused ? Color.orange : Color.red)
-                        .frame(width: 6, height: 6)
-                }
-            }
-            .font(BCFont.status)
         }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
-        .help(logger.isLogging ? "会话日志正在记录" : "开启会话日志或打开日志设置")
-        .accessibilityLabel("会话日志")
     }
 }
 

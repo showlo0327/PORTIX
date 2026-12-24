@@ -3,30 +3,42 @@ import SwiftUI
 struct ContentView: View {
     @EnvironmentObject private var model: AppModel
 
-    var body: some View {
-        Group {
-            if #available(macOS 15.0, *) {
-                appShell
-                    .toolbar(removing: .title)
-            } else {
-                appShell
-            }
-        }
-    }
+    @State private var isSidebarVisible = true
+    @State private var sidebarWidth = PortixMetrics.sidebarDefaultWidth
 
-    private var appShell: some View {
-        NavigationSplitView {
-            DeviceSidebar()
-                .navigationSplitViewColumnWidth(
-                    min: BCMetrics.sidebarMin,
-                    ideal: BCMetrics.sidebarIdeal,
-                    max: BCMetrics.sidebarMax
-                )
-        } detail: {
-            detailView
-                .frame(minWidth: 600, maxWidth: .infinity, maxHeight: .infinity)
+    private let sidebarWidthRange = PortixMetrics.sidebarMinWidth...PortixMetrics.sidebarMaxWidth
+
+    var body: some View {
+        VStack(spacing: 0) {
+            AppTopBar(
+                isSidebarVisible: isSidebarVisible,
+                toggleSidebar: toggleSidebar
+            )
+
+            HStack(spacing: 0) {
+                if isSidebarVisible {
+                    DeviceSidebar()
+                        .frame(width: sidebarWidth)
+                        .overlay(alignment: .trailing) {
+                            SidebarResizeHandle(
+                                width: $sidebarWidth,
+                                range: sidebarWidthRange
+                            )
+                            .offset(x: PortixMetrics.sidebarResizeHitWidth / 2)
+                        }
+                        .zIndex(1)
+                }
+
+                detailView
+                    .frame(minWidth: 600, maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            AppStatusBar()
         }
-        .navigationSplitViewStyle(.balanced)
+        .background(PortixColors.background)
+        .background(WindowChromeConfigurator())
+        .ignoresSafeArea(.container, edges: .top)
         .sheet(isPresented: $model.isLogSettingsPresented) {
             LogSettingsView()
                 .environmentObject(model)
@@ -59,6 +71,10 @@ struct ContentView: View {
         }
     }
 
+    private func toggleSidebar() {
+        isSidebarVisible.toggle()
+    }
+
     @ViewBuilder
     private var detailView: some View {
         if model.sidebarMode == .ssh {
@@ -72,15 +88,13 @@ struct ContentView: View {
             TerminalWorkspaceView(session: session)
                 .id(session.id)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .navigationTitle("PORTIX")
         } else {
             ContentUnavailableView(
                 "没有终端",
                 systemImage: "terminal",
-                description: Text("点击左上角“+”选择连接方式。")
+                description: Text("点击“添加连接”选择连接方式。")
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .navigationTitle("PORTIX")
         }
     }
 

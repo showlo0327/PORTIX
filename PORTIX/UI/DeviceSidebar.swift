@@ -7,14 +7,9 @@ struct DeviceSidebar: View {
     var body: some View {
         UnifiedDeviceSidebarContent(
             model: model,
-            sshManager: model.sshHostManager
+            sshManager: model.sshHostManager,
+            showsBrandHeader: false
         )
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                AddConnectionToolbarButton()
-                    .environmentObject(model)
-            }
-        }
     }
 }
 

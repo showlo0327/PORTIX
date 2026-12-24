@@ -74,15 +74,6 @@ struct TerminalWorkspaceView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(BCColor.window)
-        .toolbar {
-            if #available(macOS 26.0, *) {
-                ToolbarSpacer(.flexible)
-            }
-            ToolbarItem(placement: .primaryAction) {
-                SessionLogToolbarMenu(session: session)
-                    .environmentObject(model)
-            }
-        }
         .onChange(of: model.terminalFindRequestID) { _, _ in
             showsFind = true
         }
