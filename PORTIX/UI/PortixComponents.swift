@@ -468,6 +468,35 @@ struct PortixStatusText: View {
     }
 }
 
+extension TerminalTransportFailure {
+    /// Keeps transport diagnostics out of user-facing UI without changing the
+    /// category or message stored by the transport layer.
+    var portixDisplayMessage: String {
+        switch category {
+        case .invalidConfiguration:
+            let detail = message.trimmingCharacters(in: .whitespacesAndNewlines)
+            return detail.isEmpty ? "连接配置无效。" : detail
+        case .connection:
+            return "无法建立连接。请检查设备是否在线、地址和端口是否正确，以及网络或蓝牙连接状态。"
+        case .timeout:
+            return "连接超时。请检查网络或设备状态后重试。"
+        case .authentication:
+            return "SSH 握手或身份验证失败。请检查主机配置、用户名和密码。"
+        case .hostKey:
+            return "SSH 主机密钥验证未通过，连接已中止。"
+        case .shell:
+            return "SSH 已连接，但无法打开交互式终端。"
+        case .write:
+            return "无法向当前连接发送数据，请检查连接状态。"
+        case .disconnected:
+            return "连接已断开。"
+        case .unknown:
+            let detail = message.trimmingCharacters(in: .whitespacesAndNewlines)
+            return detail.isEmpty ? "连接失败，请稍后重试。" : detail
+        }
+    }
+}
+
 #if DEBUG
 private struct PortixComponentGallery: View {
     @State private var searchText = ""

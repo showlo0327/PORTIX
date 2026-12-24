@@ -211,7 +211,7 @@ struct TerminalWorkspaceView: View {
                 Text("连接失败")
                     .font(PortixTypography.primaryMedium)
                     .foregroundStyle(PortixColors.textPrimary)
-                Text(failure.message)
+                Text(failure.portixDisplayMessage)
                     .font(PortixTypography.caption)
                     .foregroundStyle(PortixColors.textSecondary)
                     .multilineTextAlignment(.center)
@@ -397,7 +397,7 @@ private struct TerminalToolbarConnectionStatus: View {
             PortixStatusDot(status: presentation.dotStatus, size: 6)
             PortixStatusText(text: presentation.title, tone: presentation.tone)
         }
-        .help(session.lastError ?? presentation.title)
+        .help(presentation.title)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(presentation.title)
     }

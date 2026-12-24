@@ -387,7 +387,7 @@ final class AppModel: ObservableObject {
                 self.sshHostManager.markConnected(hostID: hostID)
                 self.errorMessage = nil
             case .failed(let failure):
-                self.errorMessage = failure.message
+                self.errorMessage = failure.portixDisplayMessage
             case .disconnected, .connecting, .disconnecting:
                 break
             }
