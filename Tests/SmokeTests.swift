@@ -30,6 +30,7 @@ struct PORTIXSmokeTests {
         testTerminalInput()
         testTerminalTransportModels()
         testTerminalTheme()
+        await testTerminalColorAttributes()
         await testScrollCoordinator()
         print("PORTIX smoke tests passed.")
     }
@@ -2783,6 +2784,141 @@ struct PORTIXSmokeTests {
         let green = UInt32(round(resolved.greenComponent * 255))
         let blue = UInt32(round(resolved.blueComponent * 255))
         return (red << 16) | (green << 8) | blue
+    }
+
+    @MainActor
+    private static func testTerminalColorAttributes() async {
+        let terminal = TerminalEmulator()
+        let output = [
+            "\u{1B}[0mDEFAULT ",
+            "\u{1B}[31mRED ",
+            "\u{1B}[32mGREEN ",
+            "\u{1B}[33mYELLOW ",
+            "\u{1B}[34mBLUE ",
+            "\u{1B}[35mMAGENTA ",
+            "\u{1B}[36mCYAN ",
+            "\u{1B}[37mWHITE ",
+            "\u{1B}[30mBLACK ",
+            "\u{1B}[1;91mBOLD ",
+            "\u{1B}[44;93mBG ",
+            "\u{1B}[0;38;5;196mINDEX196 ",
+            "\u{1B}[38;5;46mINDEX46 ",
+            "\u{1B}[48;5;21mINDEXBG ",
+            "\u{1B}[38;2;12;34;56mRGB ",
+            "\u{1B}[48;2;78;90;123mRGBBG ",
+            "\u{1B}[0mRESET\r\n",
+            "\u{1B}[31m中文\u{1B}[32m123\u{1B}[0m"
+        ].joined()
+        terminal.feed(Data(output.utf8))
+        try? await Task.sleep(for: .milliseconds(80))
+
+        let display = terminal.display
+        let aqua = NSAppearance(named: .aqua)!
+        let dark = NSAppearance(named: .darkAqua)!
+
+        func range(of token: String) -> NSRange {
+            let found = (display.string as NSString).range(of: token)
+            precondition(found.location != NSNotFound, "缺少颜色测试文本：\(token)")
+            return found
+        }
+
+        func foreground(_ token: String, in appearance: NSAppearance) -> UInt32 {
+            let color = display.attribute(
+                .foregroundColor,
+                at: range(of: token).location,
+                effectiveRange: nil
+            ) as! NSColor
+            return rgbHex(resolved(color, in: appearance))
+        }
+
+        func background(_ token: String, in appearance: NSAppearance) -> UInt32? {
+            guard let color = display.attribute(
+                .backgroundColor,
+                at: range(of: token).location,
+                effectiveRange: nil
+            ) as? NSColor else {
+                return nil
+            }
+            return rgbHex(resolved(color, in: appearance))
+        }
+
+        func expected(_ color: TerminalColor, in appearance: NSAppearance) -> UInt32 {
+            rgbHex(resolved(TerminalTheme.ansi(color), in: appearance))
+        }
+
+        let defaultLight = rgbHex(resolved(TerminalTheme.foreground, in: aqua))
+        let defaultDark = rgbHex(resolved(TerminalTheme.foreground, in: dark))
+        precondition(defaultLight == 0x1B221E)
+        precondition(defaultDark == 0xD7DDD9)
+        precondition(foreground("DEFAULT", in: aqua) == defaultLight)
+        precondition(foreground("DEFAULT", in: dark) == defaultDark)
+
+        let namedColors: [(String, TerminalColor)] = [
+            ("RED", .red),
+            ("GREEN", .green),
+            ("YELLOW", .yellow),
+            ("BLUE", .blue),
+            ("MAGENTA", .magenta),
+            ("CYAN", .cyan),
+            ("WHITE", .white),
+            ("BLACK", .black),
+            ("BOLD", .brightRed),
+            ("BG", .brightYellow),
+            ("中文", .red),
+            ("123", .green)
+        ]
+        for (token, color) in namedColors {
+            precondition(
+                foreground(token, in: aqua) == expected(color, in: aqua),
+                "浅色主题 \(token) ANSI 前景色不匹配"
+            )
+            precondition(
+                foreground(token, in: dark) == expected(color, in: dark),
+                "深色主题 \(token) ANSI 前景色不匹配"
+            )
+        }
+
+        let boldFont = display.attribute(
+            .font,
+            at: range(of: "BOLD").location,
+            effectiveRange: nil
+        ) as? NSFont
+        precondition(boldFont == TerminalTheme.boldFont)
+
+        precondition(background("BG", in: aqua) == expected(.blue, in: aqua))
+        precondition(background("BG", in: dark) == expected(.blue, in: dark))
+        precondition(background("DEFAULT", in: aqua) == nil)
+
+        for appearance in [aqua, dark] {
+            precondition(foreground("INDEX196", in: appearance) == 0xFF0000)
+            precondition(foreground("INDEX46", in: appearance) == 0x00FF00)
+            precondition(foreground("RGB", in: appearance) == 0x0C2238)
+            precondition(foreground("RGBBG", in: appearance) == 0x0C2238)
+            precondition(background("INDEXBG", in: appearance) == 0x0000FF)
+            precondition(background("RGBBG", in: appearance) == 0x4E5A7B)
+            precondition(background("RESET", in: appearance) == nil)
+            precondition(foreground("RESET", in: appearance) == (
+                appearance === aqua ? defaultLight : defaultDark
+            ))
+        }
+
+        terminal.feed(Data("\r\nNEW \u{1B}[35mTAIL".utf8))
+        try? await Task.sleep(for: .milliseconds(80))
+        let appended = terminal.display
+        func appendedForeground(_ token: String, in appearance: NSAppearance) -> UInt32 {
+            let found = (appended.string as NSString).range(of: token)
+            precondition(found.location != NSNotFound)
+            let color = appended.attribute(
+                .foregroundColor,
+                at: found.location,
+                effectiveRange: nil
+            ) as! NSColor
+            return rgbHex(resolved(color, in: appearance))
+        }
+        precondition(appendedForeground("NEW", in: aqua) == defaultLight)
+        precondition(appendedForeground("NEW", in: dark) == defaultDark)
+        precondition(appendedForeground("TAIL", in: aqua) == expected(.magenta, in: aqua))
+        precondition(appendedForeground("TAIL", in: dark) == expected(.magenta, in: dark))
     }
 
     @MainActor

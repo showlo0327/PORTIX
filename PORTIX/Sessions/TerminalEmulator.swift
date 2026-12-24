@@ -275,10 +275,33 @@ final class TerminalEmulator: ObservableObject {
                 currentAttributes.foreground = TerminalColor(rawValue: value - 30)
             case 39:
                 currentAttributes.foreground = nil
+            case 40...47:
+                currentAttributes.background = TerminalColor(rawValue: value - 40)
+            case 49:
+                currentAttributes.background = nil
             case 90...97:
                 currentAttributes.foreground = TerminalColor(rawValue: value - 82)
+            case 100...107:
+                currentAttributes.background = TerminalColor(rawValue: value - 92)
+            case 38 where index + 2 < values.count && values[index + 1] == 5:
+                currentAttributes.foreground = .indexed(
+                    UInt8(clamping: values[index + 2])
+                )
+                index += 2
             case 38 where index + 4 < values.count && values[index + 1] == 2:
                 currentAttributes.foreground = .rgb(
+                    UInt8(clamping: values[index + 2]),
+                    UInt8(clamping: values[index + 3]),
+                    UInt8(clamping: values[index + 4])
+                )
+                index += 4
+            case 48 where index + 2 < values.count && values[index + 1] == 5:
+                currentAttributes.background = .indexed(
+                    UInt8(clamping: values[index + 2])
+                )
+                index += 2
+            case 48 where index + 4 < values.count && values[index + 1] == 2:
+                currentAttributes.background = .rgb(
                     UInt8(clamping: values[index + 2]),
                     UInt8(clamping: values[index + 3]),
                     UInt8(clamping: values[index + 4])
@@ -457,14 +480,19 @@ final class TerminalEmulator: ObservableObject {
         for attributes: TerminalAttributes,
         paragraph: NSParagraphStyle
     ) -> [NSAttributedString.Key: Any] {
-        let foreground = attributes.foreground.map(TerminalTheme.ansi) ?? TerminalTheme.foreground
+        let explicitForeground = attributes.foreground.map(TerminalTheme.ansi)
+        let explicitBackground = attributes.background.map(TerminalTheme.ansi)
         var result: [NSAttributedString.Key: Any] = [
             .font: attributes.bold ? TerminalTheme.boldFont : TerminalTheme.regularFont,
-            .foregroundColor: attributes.inverse ? TerminalTheme.background : foreground,
+            .foregroundColor: attributes.inverse
+                ? (explicitBackground ?? TerminalTheme.background)
+                : (explicitForeground ?? TerminalTheme.foreground),
             .paragraphStyle: paragraph
         ]
         if attributes.inverse {
-            result[.backgroundColor] = foreground
+            result[.backgroundColor] = explicitForeground ?? TerminalTheme.foreground
+        } else if let explicitBackground {
+            result[.backgroundColor] = explicitBackground
         }
         if attributes.underline {
             result[.underlineStyle] = NSUnderlineStyle.single.rawValue
@@ -500,6 +528,7 @@ enum TerminalColor: Equatable {
     case brightMagenta
     case brightCyan
     case brightWhite
+    case indexed(UInt8)
     case rgb(UInt8, UInt8, UInt8)
 
     init?(rawValue: Int) {
@@ -531,6 +560,7 @@ private struct TerminalAttributes: Equatable {
     var underline = false
     var inverse = false
     var foreground: TerminalColor?
+    var background: TerminalColor?
 }
 
 private struct TerminalCell: Equatable {

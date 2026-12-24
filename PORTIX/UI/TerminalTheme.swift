@@ -21,19 +21,47 @@ enum TerminalTheme {
     static let muted = PortixColors.nsColor(.textSecondary)
 
     static func ansi(_ color: TerminalColor) -> NSColor {
-        if case .rgb(let red, let green, let blue) = color {
-            return NSColor(
-                srgbRed: CGFloat(red) / 255,
-                green: CGFloat(green) / 255,
-                blue: CGFloat(blue) / 255,
-                alpha: 1
-            )
+        switch color {
+        case .rgb(let red, let green, let blue):
+            return rgbColor(red, green, blue)
+        case .indexed(let index):
+            if let named = TerminalColor(rawValue: Int(index)) {
+                return ansi(named)
+            }
+            return indexedColor(index)
+        default:
+            break
         }
         return NSColor(name: nil) { appearance in
             let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
             return ansiColor(color, dark: dark, contrast: contrast)
         }
+    }
+
+    private static func rgbColor(_ red: UInt8, _ green: UInt8, _ blue: UInt8) -> NSColor {
+        NSColor(
+            srgbRed: CGFloat(red) / 255,
+            green: CGFloat(green) / 255,
+            blue: CGFloat(blue) / 255,
+            alpha: 1
+        )
+    }
+
+    private static func indexedColor(_ index: UInt8) -> NSColor {
+        let value = Int(index)
+        if value >= 232 {
+            let level = UInt8(8 + (value - 232) * 10)
+            return rgbColor(level, level, level)
+        }
+
+        let cubeLevels: [UInt8] = [0, 95, 135, 175, 215, 255]
+        let offset = value - 16
+        return rgbColor(
+            cubeLevels[offset / 36],
+            cubeLevels[(offset / 6) % 6],
+            cubeLevels[offset % 6]
+        )
     }
 
     private static func ansiColor(
@@ -62,6 +90,7 @@ enum TerminalTheme {
             case .brightMagenta: return fixed(0xE2B8FF)
             case .brightCyan: return fixed(0x7FE0D8)
             case .brightWhite: return fixed(0xFFFFFF)
+            case .indexed(let index): return indexedColor(index)
             case .rgb: return foreground
             }
         }
@@ -82,6 +111,7 @@ enum TerminalTheme {
         case .brightMagenta: return fixed(0x6639BA)
         case .brightCyan: return fixed(0x0B6270)
         case .brightWhite: return fixed(0x374151)
+        case .indexed(let index): return indexedColor(index)
         case .rgb: return foreground
         }
     }
@@ -105,6 +135,7 @@ enum TerminalTheme {
             case .brightMagenta: return fixed(0xF0DBFF)
             case .brightCyan: return fixed(0xB5F4F8)
             case .brightWhite: return fixed(0xFFFFFF)
+            case .indexed(let index): return indexedColor(index)
             case .rgb: return foreground
             }
         } else {
@@ -125,6 +156,7 @@ enum TerminalTheme {
             case .brightMagenta: return fixed(0x4D2095)
             case .brightCyan: return fixed(0x064854)
             case .brightWhite: return fixed(0x1F2937)
+            case .indexed(let index): return indexedColor(index)
             case .rgb: return foreground
             }
         }
