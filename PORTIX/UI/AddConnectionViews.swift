@@ -1,14 +1,7 @@
 import SwiftUI
 
 struct AddConnectionButton: View {
-    @EnvironmentObject private var model: AppModel
-    @State private var showsPopover = false
-    @State private var pendingAction: PendingAction?
-
-    private enum PendingAction {
-        case bluetooth
-        case remote
-    }
+    @Binding var isPresented: Bool
 
     var body: some View {
         PortixPrimaryButton(
@@ -17,35 +10,157 @@ struct AddConnectionButton: View {
             isFullWidth: true,
             help: "添加连接"
         ) {
-            showsPopover.toggle()
+            isPresented.toggle()
         }
-        .popover(isPresented: $showsPopover, arrowEdge: .bottom) {
-            AddConnectionPopover(
-                connectBluetooth: {
-                    pendingAction = .bluetooth
-                    showsPopover = false
-                },
-                connectRemote: {
-                    pendingAction = .remote
-                    showsPopover = false
-                }
-            )
-            .onDisappear {
-                guard let action = pendingAction else { return }
-                pendingAction = nil
-                DispatchQueue.main.async {
-                    switch action {
-                    case .bluetooth:
-                        // Let the AppKit popover finish closing before attaching
-                        // IOBluetoothUI's native sheet to the main window.
-                        model.connectBluetoothAdapter()
-                    case .remote:
-                        model.ensureUnifiedGroupsForSSH()
-                        model.isRemoteConnectionPresented = true
-                    }
-                }
+    }
+}
+
+struct AddConnectionMenu: View {
+    let connectBluetooth: () -> Void
+    let connectRemote: () -> Void
+
+    var body: some View {
+        VStack(spacing: 2) {
+            AddConnectionMenuRow(
+                title: "蓝牙连接",
+                description: "扫描并连接 SPP 串口适配器",
+                action: connectBluetooth
+            ) {
+                BluetoothRunemark()
+                    .stroke(
+                        style: StrokeStyle(
+                            lineWidth: 1.7,
+                            lineCap: .round,
+                            lineJoin: .round
+                        )
+                    )
+                    .frame(width: 16, height: 16)
+            }
+
+            AddConnectionMenuRow(
+                title: "远程连接",
+                description: "SSH / Telnet 主机",
+                action: connectRemote
+            ) {
+                TerminalPromptMark()
+                    .stroke(
+                        style: StrokeStyle(
+                            lineWidth: 1.7,
+                            lineCap: .round,
+                            lineJoin: .round
+                        )
+                    )
+                    .frame(width: 16, height: 16)
             }
         }
+        .padding(6)
+        .frame(height: 118)
+        .background(
+            PortixColors.surface,
+            in: RoundedRectangle(
+                cornerRadius: PortixRadius.popover,
+                style: .continuous
+            )
+        )
+        .overlay {
+            RoundedRectangle(
+                cornerRadius: PortixRadius.popover,
+                style: .continuous
+            )
+            .strokeBorder(PortixColors.elevatedBorder, lineWidth: 1)
+        }
+        .shadow(color: Color.black.opacity(0.24), radius: 18, x: 0, y: 8)
+    }
+}
+
+private struct AddConnectionMenuRow<Icon: View>: View {
+    let title: String
+    let description: String
+    let action: () -> Void
+    @ViewBuilder let icon: () -> Icon
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                icon()
+                    .foregroundStyle(PortixColors.accentForeground)
+                    .frame(width: 30, height: 30)
+                    .background(
+                        PortixColors.activeBackground,
+                        in: RoundedRectangle(
+                            cornerRadius: PortixRadius.control,
+                            style: .continuous
+                        )
+                    )
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(PortixTypography.primaryMedium)
+                        .foregroundStyle(PortixColors.textPrimary)
+                    Text(description)
+                        .font(PortixTypography.caption)
+                        .foregroundStyle(PortixColors.textSecondary)
+                }
+
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity)
+            .frame(height: 52)
+            .background(
+                isHovered ? PortixColors.textPrimary.opacity(0.055) : Color.clear,
+                in: RoundedRectangle(
+                    cornerRadius: PortixRadius.control,
+                    style: .continuous
+                )
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .accessibilityLabel("\(title)，\(description)")
+    }
+}
+
+private struct BluetoothRunemark: Shape {
+    func path(in rect: CGRect) -> Path {
+        let sx = rect.width / 16
+        let sy = rect.height / 16
+
+        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + x * sx, y: rect.minY + y * sy)
+        }
+
+        var path = Path()
+        path.move(to: point(7, 1))
+        path.addLine(to: point(12, 5))
+        path.addLine(to: point(4, 11))
+        path.move(to: point(4, 5))
+        path.addLine(to: point(12, 11))
+        path.addLine(to: point(7, 15))
+        path.addLine(to: point(7, 1))
+        return path
+    }
+}
+
+private struct TerminalPromptMark: Shape {
+    func path(in rect: CGRect) -> Path {
+        let sx = rect.width / 16
+        let sy = rect.height / 16
+
+        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + x * sx, y: rect.minY + y * sy)
+        }
+
+        var path = Path()
+        path.move(to: point(2.5, 4))
+        path.addLine(to: point(6.5, 8))
+        path.addLine(to: point(2.5, 12))
+        path.move(to: point(8, 12))
+        path.addLine(to: point(13.5, 12))
+        return path
     }
 }
 
@@ -71,90 +186,5 @@ struct SessionLogToolbarMenu: View {
                 model.isLogSettingsPresented = true
             }
         }
-    }
-}
-
-private struct AddConnectionPopover: View {
-    let connectBluetooth: () -> Void
-    let connectRemote: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("添加连接")
-                .font(PortixTypography.sectionHeader)
-                .foregroundStyle(PortixColors.textSecondary)
-                .padding(.horizontal, PortixSpacing.x3)
-                .padding(.top, PortixSpacing.x3)
-                .padding(.bottom, PortixSpacing.x2)
-
-            PortixDivider()
-
-            AddConnectionRow(
-                systemImage: "wave.3.right.circle.fill",
-                title: "连接蓝牙适配器",
-                description: "选择 Bluetooth Classic SPP 串口适配器",
-                action: connectBluetooth
-            )
-
-            AddConnectionRow(
-                systemImage: "network",
-                title: "添加网络设备",
-                description: "添加 SSH 网络主机",
-                action: connectRemote
-            )
-        }
-        .padding(.bottom, PortixSpacing.x1)
-        .frame(width: 320)
-    }
-}
-
-private struct AddConnectionRow: View {
-    let systemImage: String
-    let title: String
-    let description: String
-    let action: () -> Void
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: PortixSpacing.x3) {
-                Image(systemName: systemImage)
-                    .font(.system(size: PortixIconSize.action, weight: .medium))
-                    .symbolRenderingMode(.monochrome)
-                    .foregroundStyle(PortixColors.accentForeground)
-                    .frame(width: 30, height: 30)
-                    .background(
-                        PortixColors.activeBackground,
-                        in: RoundedRectangle(
-                            cornerRadius: PortixRadius.control,
-                            style: .continuous
-                        )
-                    )
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(PortixTypography.primaryMedium)
-                        .foregroundStyle(PortixColors.textPrimary)
-                    Text(description)
-                        .font(PortixTypography.caption)
-                        .foregroundStyle(PortixColors.textSecondary)
-                }
-
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, PortixSpacing.x2)
-            .padding(.vertical, PortixSpacing.x2)
-            .background(
-                isHovered ? PortixColors.textPrimary.opacity(0.06) : Color.clear,
-                in: RoundedRectangle(
-                    cornerRadius: PortixRadius.control,
-                    style: .continuous
-                )
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .padding(.horizontal, PortixSpacing.x1)
-        .onHover { isHovered = $0 }
     }
 }

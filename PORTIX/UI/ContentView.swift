@@ -6,36 +6,32 @@ struct ContentView: View {
     @State private var isSidebarVisible = true
     @State private var sidebarWidth = PortixMetrics.sidebarDefaultWidth
     @State private var terminalViewportMetrics: TerminalViewportMetrics?
+    @State private var isAddConnectionMenuPresented = false
 
     private let sidebarWidthRange = PortixMetrics.sidebarMinWidth...PortixMetrics.sidebarMaxWidth
 
     var body: some View {
-        VStack(spacing: 0) {
-            AppTopBar(
-                isSidebarVisible: isSidebarVisible,
-                toggleSidebar: toggleSidebar
-            )
+        ZStack(alignment: .topLeading) {
+            shellContent
 
-            HStack(spacing: 0) {
-                if isSidebarVisible {
-                    DeviceSidebar()
-                        .frame(width: sidebarWidth)
-                        .overlay(alignment: .trailing) {
-                            SidebarResizeHandle(
-                                width: $sidebarWidth,
-                                range: sidebarWidthRange
-                            )
-                            .offset(x: PortixMetrics.sidebarResizeHitWidth / 2)
-                        }
-                        .zIndex(1)
-                }
+            if isAddConnectionMenuPresented && isSidebarVisible {
+                Color.black.opacity(0.001)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        isAddConnectionMenuPresented = false
+                    }
+                    .zIndex(50)
+                    .accessibilityHidden(true)
 
-                detailView
-                    .frame(minWidth: 600, maxWidth: .infinity, maxHeight: .infinity)
+                AddConnectionMenu(
+                    connectBluetooth: connectBluetoothFromMenu,
+                    connectRemote: connectRemoteFromMenu
+                )
+                .frame(width: max(120, sidebarWidth - 24))
+                .padding(.leading, PortixSpacing.x3)
+                .padding(.top, PortixMetrics.topBarHeight + 60)
+                .zIndex(51)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            AppStatusBar(viewportMetrics: terminalViewportMetrics)
         }
         .background(PortixColors.background)
         .background(WindowChromeConfigurator())
@@ -72,8 +68,56 @@ struct ContentView: View {
         }
     }
 
+    private var shellContent: some View {
+        VStack(spacing: 0) {
+            AppTopBar(
+                isSidebarVisible: isSidebarVisible,
+                toggleSidebar: toggleSidebar
+            )
+
+            HStack(spacing: 0) {
+                if isSidebarVisible {
+                    DeviceSidebar(
+                        addConnectionMenuPresented: $isAddConnectionMenuPresented
+                    )
+                        .frame(width: sidebarWidth)
+                        .overlay(alignment: .trailing) {
+                            SidebarResizeHandle(
+                                width: $sidebarWidth,
+                                range: sidebarWidthRange
+                            )
+                            .offset(x: PortixMetrics.sidebarResizeHitWidth / 2)
+                        }
+                        .zIndex(1)
+                }
+
+                detailView
+                    .frame(minWidth: 600, maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            AppStatusBar(viewportMetrics: terminalViewportMetrics)
+        }
+    }
+
     private func toggleSidebar() {
+        isAddConnectionMenuPresented = false
         isSidebarVisible.toggle()
+    }
+
+    private func connectBluetoothFromMenu() {
+        isAddConnectionMenuPresented = false
+        DispatchQueue.main.async {
+            model.connectBluetoothAdapter()
+        }
+    }
+
+    private func connectRemoteFromMenu() {
+        isAddConnectionMenuPresented = false
+        DispatchQueue.main.async {
+            model.ensureUnifiedGroupsForSSH()
+            model.isRemoteConnectionPresented = true
+        }
     }
 
     @ViewBuilder

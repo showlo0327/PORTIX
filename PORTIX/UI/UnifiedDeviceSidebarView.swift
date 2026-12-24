@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 struct UnifiedDeviceSidebarContent: View {
     @ObservedObject var model: AppModel
     @ObservedObject var sshManager: SSHHostManagementModel
+    @Binding var addConnectionMenuPresented: Bool
 
     @State private var deviceEditor: DeviceEditorContext?
     @State private var sshEditor: SSHHostEditorContext?
@@ -56,8 +57,7 @@ struct UnifiedDeviceSidebarContent: View {
 
     private var sidebarHeader: some View {
         VStack(spacing: 14) {
-            AddConnectionButton()
-                .environmentObject(model)
+            AddConnectionButton(isPresented: $addConnectionMenuPresented)
 
             PortixSearchField(
                 text: $searchText,
@@ -1288,43 +1288,67 @@ private struct UnifiedGroupEditorView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: BCSpace.x4) {
-            VStack(alignment: .leading, spacing: BCSpace.x1) {
-                Text(isRenaming ? "重命名分组" : "新建设备分组")
-                    .font(BCFont.sheetTitle)
-                Text("同一分组可以同时包含蓝牙和 SSH 设备")
-                    .font(BCFont.caption)
-                    .foregroundStyle(BCColor.secondaryText)
-            }
+        VStack(alignment: .leading, spacing: 20) {
+            Text(isRenaming ? "重命名分组" : "新建设备分组")
+                .font(PortixTypography.sheetTitle)
+                .foregroundStyle(PortixColors.textPrimary)
 
-            TextField("分组名称", text: $name, prompt: Text("例如：核心机房"))
-                .textFieldStyle(.roundedBorder)
+            TextField("", text: $name)
+                .textFieldStyle(.plain)
+                .font(PortixTypography.primary)
+                .foregroundStyle(PortixColors.textPrimary)
                 .focused($isNameFocused)
                 .onSubmit {
                     save()
                 }
+                .padding(.horizontal, 10)
+                .frame(height: 36)
+                .background(
+                    PortixColors.surface,
+                    in: RoundedRectangle(
+                        cornerRadius: PortixRadius.control,
+                        style: .continuous
+                    )
+                )
+                .overlay {
+                    RoundedRectangle(
+                        cornerRadius: PortixRadius.control,
+                        style: .continuous
+                    )
+                    .strokeBorder(
+                        isNameFocused
+                            ? PortixColors.accentForeground
+                            : PortixColors.border,
+                        lineWidth: 1
+                    )
+                }
 
             if let saveError {
                 Label(saveError, systemImage: "exclamationmark.circle.fill")
-                    .font(BCFont.status)
-                    .foregroundStyle(.red)
+                    .font(PortixTypography.caption)
+                    .foregroundStyle(PortixColors.errorForeground)
             }
 
-            HStack {
+            HStack(spacing: PortixSpacing.x2) {
                 Spacer()
-                Button("取消") {
+
+                SidebarSheetSecondaryButton(title: "取消") {
                     dismiss()
                 }
                 .keyboardShortcut(.cancelAction)
-                Button(isRenaming ? "保存" : "新建") {
+
+                PortixPrimaryButton(
+                    title: isRenaming ? "保存" : "新建",
+                    systemImage: isRenaming ? "checkmark" : "plus",
+                    isDisabled: name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ) {
                     save()
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
-        .padding(BCSpace.x6)
-        .frame(width: 380)
+        .padding(24)
+        .frame(width: 400, alignment: .leading)
+        .background(PortixColors.canvas)
         .onAppear {
             isNameFocused = true
         }
@@ -1352,6 +1376,42 @@ private struct UnifiedGroupEditorView: View {
             }
         }
         dismiss()
+    }
+}
+
+private struct SidebarSheetSecondaryButton: View {
+    let title: String
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(PortixTypography.primaryButton)
+                .foregroundStyle(PortixColors.textPrimary)
+                .padding(.horizontal, 14)
+                .frame(height: PortixMetrics.primaryButtonHeight)
+                .background(
+                    isHovered
+                        ? PortixColors.textPrimary.opacity(0.07)
+                        : PortixColors.surface,
+                    in: RoundedRectangle(
+                        cornerRadius: PortixRadius.control,
+                        style: .continuous
+                    )
+                )
+                .overlay {
+                    RoundedRectangle(
+                        cornerRadius: PortixRadius.control,
+                        style: .continuous
+                    )
+                    .strokeBorder(PortixColors.border, lineWidth: 1)
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
     }
 }
 
