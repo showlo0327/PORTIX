@@ -29,6 +29,7 @@ struct PORTIXSmokeTests {
         await testTerminal()
         testRemoteConnectionDraft()
         testTerminalInput()
+        testTerminalCanvasInputAndClipboard()
         testTerminalTransportModels()
         testTerminalTheme()
         await testTerminalColorAttributes()
@@ -2915,6 +2916,101 @@ struct PORTIXSmokeTests {
             TerminalInputEncoder.pastedBytes(from: "one\r\ntwo\rthree\n", configuration: configuration)
                 == Data("one\r\ntwo\r\nthree\r\n".utf8)
         )
+    }
+
+    @MainActor
+    private static func testTerminalCanvasInputAndClipboard() {
+        let textView = TerminalCanvasTextView()
+        var clipboard = ""
+        textView.readClipboardString = { clipboard }
+        textView.writeClipboardString = { clipboard = $0 }
+        textView.isEditable = false
+        textView.isSelectable = true
+
+        var sent: [Data] = []
+        textView.configure(
+            cursor: .origin,
+            applicationCursorKeys: false,
+            remoteCursorVisible: true,
+            inputEnabled: true,
+            inputConfiguration: .ssh
+        ) { data in
+            sent.append(data)
+        }
+
+        func keyEvent(
+            characters: String,
+            keyCode: UInt16,
+            modifiers: NSEvent.ModifierFlags = []
+        ) -> NSEvent {
+            NSEvent.keyEvent(
+                with: .keyDown,
+                location: .zero,
+                modifierFlags: modifiers,
+                timestamp: 0,
+                windowNumber: 0,
+                context: nil,
+                characters: characters,
+                charactersIgnoringModifiers: characters,
+                isARepeat: false,
+                keyCode: keyCode
+            )!
+        }
+
+        textView.keyDown(with: keyEvent(characters: "\r", keyCode: 36))
+        precondition(
+            sent.last == Data([0x0D]),
+            "SSH 终端回车必须只发送单个 CR"
+        )
+
+        clipboard = "one\r\ntwo"
+        let pasteEvent = keyEvent(
+            characters: "v",
+            keyCode: 9,
+            modifiers: .command
+        )
+        precondition(pasteEvent.type == .keyDown)
+        precondition(pasteEvent.charactersIgnoringModifiers == "v")
+        precondition(textView.performKeyEquivalent(with: pasteEvent))
+        precondition(
+            sent.last == Data("one\rtwo".utf8),
+            "SSH 终端粘贴必须沿用会话输入配置"
+        )
+
+        textView.textStorage?.setAttributedString(
+            NSAttributedString(string: "copy-me")
+        )
+        textView.setSelectedRange(NSRange(location: 0, length: 7))
+        let copyEvent = keyEvent(
+            characters: "c",
+            keyCode: 8,
+            modifiers: .command
+        )
+        precondition(textView.performKeyEquivalent(with: copyEvent))
+        precondition(clipboard == "copy-me")
+
+        let copyItem = NSMenuItem(
+            title: "Copy",
+            action: #selector(NSText.copy(_:)),
+            keyEquivalent: ""
+        )
+        let pasteItem = NSMenuItem(
+            title: "Paste",
+            action: #selector(NSText.paste(_:)),
+            keyEquivalent: ""
+        )
+        precondition(textView.validateUserInterfaceItem(copyItem))
+        precondition(textView.validateUserInterfaceItem(pasteItem))
+
+        textView.configure(
+            cursor: .origin,
+            applicationCursorKeys: false,
+            remoteCursorVisible: true,
+            inputEnabled: false,
+            inputConfiguration: .ssh
+        ) { _ in }
+        precondition(!textView.validateUserInterfaceItem(pasteItem))
+        precondition(!textView.performKeyEquivalent(with: pasteEvent))
     }
 
     private static func testRemoteConnectionDraft() {

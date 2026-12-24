@@ -114,12 +114,16 @@ struct RemoteConnectionView: View {
         .onAppear {
             focusedField = .host
         }
-        .alert("功能暂未实现", isPresented: $showsUnavailableAlert) {
-            Button("好", role: .cancel) {}
-        } message: {
-            Text(
-                "\(draft.selectedProtocol.rawValue) 远端连接通信尚未实现，"
-                    + "当前仅完成连接表单与交互界面。"
+        .portixDialogOverlay(isPresented: showsUnavailableAlert) {
+            PortixAlertDialog(
+                title: "功能暂未实现",
+                message: "\(draft.selectedProtocol.rawValue) 远端连接通信尚未实现，"
+                    + "当前仅完成连接表单与交互界面。",
+                tone: .info,
+                primaryTitle: "知道了",
+                onPrimary: {
+                    showsUnavailableAlert = false
+                }
             )
         }
     }

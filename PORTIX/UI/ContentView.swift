@@ -125,10 +125,13 @@ struct ContentView: View {
         .sheet(item: pairingBinding) { request in
             PairingPromptView(request: request, browser: model.browser)
         }
-        .alert("PORTIX", isPresented: errorBinding) {
-            Button("好", role: .cancel) { model.errorMessage = nil }
-        } message: {
-            Text(model.errorMessage ?? "")
+        .portixDialogOverlay(isPresented: model.errorMessage != nil) {
+            PortixAlertDialog(
+                title: "操作未完成",
+                message: model.errorMessage ?? ""
+            ) {
+                model.errorMessage = nil
+            }
         }
     }
 
@@ -236,13 +239,6 @@ struct ContentView: View {
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-    }
-
-    private var errorBinding: Binding<Bool> {
-        Binding(
-            get: { model.errorMessage != nil },
-            set: { if !$0 { model.errorMessage = nil } }
-        )
     }
 
     private var pairingBinding: Binding<PairingRequest?> {

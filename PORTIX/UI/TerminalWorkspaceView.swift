@@ -35,19 +35,24 @@ struct TerminalWorkspaceView: View {
         .onChange(of: model.terminalFindRequestID) { _, _ in
             showsFind = true
         }
-        .alert(
-            "关闭已连接的会话？",
-            isPresented: closeConfirmationBinding,
-            presenting: model.sessionPendingClose
-        ) { _ in
-            Button("取消", role: .cancel) {
-                model.cancelClosePendingTab()
+        .portixDialogOverlay(isPresented: model.sessionPendingClose != nil) {
+            if let tab = model.sessionPendingClose {
+                PortixAlertDialog(
+                    title: "关闭已连接的会话？",
+                    message: "“\(tab.title)”仍处于连接状态。关闭后将断开设备连接并停止该会话日志。",
+                    tone: .warning,
+                    primaryTitle: "断开并关闭",
+                    primarySystemImage: "xmark.circle",
+                    isPrimaryDestructive: true,
+                    secondaryTitle: "取消",
+                    onPrimary: {
+                        model.confirmClosePendingTab()
+                    },
+                    onSecondary: {
+                        model.cancelClosePendingTab()
+                    }
+                )
             }
-            Button("断开并关闭", role: .destructive) {
-                model.confirmClosePendingTab()
-            }
-        } message: { tab in
-            Text("“\(tab.title)”仍处于连接状态。关闭后将断开设备连接并停止该会话日志。")
         }
     }
 
@@ -128,8 +133,9 @@ struct TerminalWorkspaceView: View {
                     cursor: terminal.cursorSnapshot,
                     applicationCursorKeys: terminal.applicationCursorKeys,
                     isCursorVisible: terminal.isCursorVisible,
-                    inputEnabled: session.connectionState.isConnected,
-                    inputConfiguration: .console,
+                    inputEnabled: session.connectionState.isConnected
+                        && model.errorMessage == nil,
+                    inputConfiguration: session.inputConfiguration,
                     onInput: { data in
                         _ = session.sendTerminalInput(data)
                     },
@@ -203,26 +209,8 @@ struct TerminalWorkspaceView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .accessibilityElement(children: .combine)
 
-        case .failed(let failure):
-            VStack(spacing: 6) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 20, weight: .regular))
-                    .foregroundStyle(PortixColors.error)
-                Text("连接失败")
-                    .font(PortixTypography.primaryMedium)
-                    .foregroundStyle(PortixColors.textPrimary)
-                Text(failure.portixDisplayMessage)
-                    .font(PortixTypography.caption)
-                    .foregroundStyle(PortixColors.textSecondary)
-                    .multilineTextAlignment(.center)
-                Text("可通过“连接”菜单重新连接，或关闭此标签页后重试")
-                    .font(PortixTypography.caption)
-                    .foregroundStyle(PortixColors.textSecondary)
-                    .multilineTextAlignment(.center)
-            }
-            .padding(.horizontal, PortixSpacing.x6)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .accessibilityElement(children: .combine)
+        case .failed:
+            EmptyView()
 
         case .connected:
             EmptyView()
@@ -358,17 +346,6 @@ struct TerminalWorkspaceView: View {
         .overlay(alignment: .bottom) {
             PortixDivider()
         }
-    }
-
-    private var closeConfirmationBinding: Binding<Bool> {
-        Binding(
-            get: { model.sessionPendingClose != nil },
-            set: { isPresented in
-                if !isPresented {
-                    model.cancelClosePendingTab()
-                }
-            }
-        )
     }
 
     private func toggleFind() {

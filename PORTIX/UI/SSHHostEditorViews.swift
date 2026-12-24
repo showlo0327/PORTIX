@@ -107,30 +107,47 @@ struct SSHHostEditorView: View {
                 hasSavedPassword = false
             }
         }
-        .confirmationDialog(
-            "删除已保存的 SSH 密码？",
-            isPresented: $showsDeletePasswordConfirmation,
-            titleVisibility: .visible
-        ) {
-            Button("删除已保存密码", role: .destructive) {
-                deletePasswordOnSave = true
-                newPassword = ""
-            }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("点击“保存”后将永久删除该主机的已保存密码，SSH 主机本身不会被删除。")
+        .portixDialogOverlay(isPresented: showsDeletePasswordConfirmation) {
+            PortixAlertDialog(
+                title: "删除已保存的 SSH 密码？",
+                message: "点击“保存”后将永久删除该主机的已保存密码，SSH 主机本身不会被删除。",
+                tone: .warning,
+                primaryTitle: "删除已保存密码",
+                primarySystemImage: "key.slash",
+                isPrimaryDestructive: true,
+                secondaryTitle: "取消",
+                onPrimary: {
+                    showsDeletePasswordConfirmation = false
+                    deletePasswordOnSave = true
+                    newPassword = ""
+                },
+                onSecondary: {
+                    showsDeletePasswordConfirmation = false
+                }
+            )
         }
-        .alert("密码保存失败", isPresented: $showsPostCreatePasswordFailure) {
-            Button("好") {
-                dismiss()
-            }
-        } message: {
-            Text("SSH 主机已创建并保留，但密码未能保存。请稍后编辑该主机重新设置密码。\n\(manager.errorMessage ?? "")")
+        .portixDialogOverlay(isPresented: showsPostCreatePasswordFailure) {
+            PortixAlertDialog(
+                title: "密码保存失败",
+                message: "SSH 主机已创建并保留，但密码未能保存。请稍后编辑该主机重新设置密码。\n\(manager.errorMessage ?? "")",
+                tone: .error,
+                primaryTitle: "好",
+                onPrimary: {
+                    showsPostCreatePasswordFailure = false
+                    dismiss()
+                }
+            )
         }
-        .alert("Telnet 暂不可用", isPresented: $showsTelnetUnavailable) {
-            Button("好", role: .cancel) {}
-        } message: {
-            Text("当前版本只保留了 Telnet 参数入口，尚未实现 Telnet 传输；该配置不会保存成 SSH 主机。")
+        .portixDialogOverlay(isPresented: showsTelnetUnavailable) {
+            PortixAlertDialog(
+                title: "Telnet 暂不可用",
+                message: "当前版本只保留了 Telnet 参数入口，尚未实现 Telnet 传输；该配置不会保存成 SSH 主机。",
+                tone: .info,
+                primaryTitle: "知道了",
+                onPrimary: {
+                    showsTelnetUnavailable = false
+                }
+            )
         }
     }
 

@@ -497,6 +497,290 @@ extension TerminalTransportFailure {
     }
 }
 
+enum PortixDialogTone {
+    case error
+    case warning
+    case info
+
+    var systemImage: String {
+        switch self {
+        case .error, .warning: return "exclamationmark.triangle.fill"
+        case .info: return "info.circle.fill"
+        }
+    }
+
+    var foregroundColor: Color {
+        switch self {
+        case .error: return PortixColors.errorForeground
+        case .warning: return PortixColors.warning
+        case .info: return PortixColors.accentForeground
+        }
+    }
+
+    var backgroundColor: Color {
+        switch self {
+        case .error: return PortixColors.error.opacity(0.13)
+        case .warning: return PortixColors.warning.opacity(0.13)
+        case .info: return PortixColors.activeBackground
+        }
+    }
+}
+
+struct PortixAlertDialog: View {
+    let title: String
+    let message: String
+    let tone: PortixDialogTone
+    let primaryTitle: String
+    let primarySystemImage: String
+    let isPrimaryDestructive: Bool
+    let secondaryTitle: String?
+    let onPrimary: () -> Void
+    let onSecondary: (() -> Void)?
+
+    init(
+        title: String,
+        message: String,
+        tone: PortixDialogTone = .error,
+        primaryTitle: String = "知道了",
+        primarySystemImage: String = "checkmark",
+        isPrimaryDestructive: Bool = false,
+        secondaryTitle: String? = nil,
+        onPrimary: @escaping () -> Void,
+        onSecondary: (() -> Void)? = nil
+    ) {
+        self.title = title
+        self.message = message
+        self.tone = tone
+        self.primaryTitle = primaryTitle
+        self.primarySystemImage = primarySystemImage
+        self.isPrimaryDestructive = isPrimaryDestructive
+        self.secondaryTitle = secondaryTitle
+        self.onPrimary = onPrimary
+        self.onSecondary = onSecondary
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(spacing: PortixSpacing.x3) {
+                Image(systemName: tone.systemImage)
+                    .font(.system(size: 18, weight: .semibold))
+                    .symbolRenderingMode(.monochrome)
+                    .foregroundStyle(tone.foregroundColor)
+                    .frame(width: 40, height: 40)
+                    .background(
+                        tone.backgroundColor,
+                        in: RoundedRectangle(
+                            cornerRadius: PortixRadius.control,
+                            style: .continuous
+                        )
+                    )
+
+                Text(title)
+                    .font(PortixTypography.sheetTitle)
+                    .foregroundStyle(PortixColors.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Text(message)
+                .font(PortixTypography.primary)
+                .foregroundStyle(PortixColors.textSecondary)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: PortixSpacing.x2) {
+                Spacer(minLength: 0)
+
+                if let secondaryTitle, let onSecondary {
+                    secondaryButton(
+                        title: secondaryTitle,
+                        action: onSecondary
+                    )
+                }
+
+                primaryButton
+            }
+        }
+        .padding(24)
+        .frame(width: 460, alignment: .leading)
+        .background(
+            PortixColors.canvas,
+            in: RoundedRectangle(
+                cornerRadius: PortixRadius.popover,
+                style: .continuous
+            )
+        )
+        .overlay {
+            RoundedRectangle(
+                cornerRadius: PortixRadius.popover,
+                style: .continuous
+            )
+            .strokeBorder(PortixColors.elevatedBorder, lineWidth: 1)
+        }
+        .shadow(color: Color.black.opacity(0.3), radius: 24, x: 0, y: 12)
+        .onExitCommand {
+            if let onSecondary {
+                onSecondary()
+            } else {
+                onPrimary()
+            }
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    @ViewBuilder
+    private func secondaryButton(
+        title: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        let button = PortixDialogSecondaryButton(
+            title: title,
+            action: action
+        )
+        if isPrimaryDestructive {
+            button.keyboardShortcut(.defaultAction)
+        } else {
+            button.keyboardShortcut(.cancelAction)
+        }
+    }
+
+    @ViewBuilder
+    private var primaryButton: some View {
+        let button = PortixDialogPrimaryButton(
+            title: primaryTitle,
+            systemImage: primarySystemImage,
+            isDestructive: isPrimaryDestructive,
+            action: onPrimary
+        )
+        if isPrimaryDestructive {
+            button
+        } else {
+            button.keyboardShortcut(.defaultAction)
+        }
+    }
+}
+
+private struct PortixDialogPrimaryButton: View {
+    let title: String
+    let systemImage: String
+    let isDestructive: Bool
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: PortixSpacing.x2) {
+                Image(systemName: systemImage)
+                    .font(.system(size: PortixIconSize.action, weight: .semibold))
+                Text(title)
+                    .font(PortixTypography.primaryButton)
+                    .lineLimit(1)
+            }
+            .foregroundStyle(
+                isDestructive ? PortixColors.onAccentForeground : PortixColors.onAccent
+            )
+            .padding(.horizontal, PortixMetrics.primaryButtonHorizontalPadding)
+            .frame(height: PortixMetrics.primaryButtonHeight)
+            .background(
+                isDestructive ? PortixColors.error : PortixColors.accent,
+                in: RoundedRectangle(
+                    cornerRadius: PortixRadius.control,
+                    style: .continuous
+                )
+            )
+            .overlay {
+                RoundedRectangle(
+                    cornerRadius: PortixRadius.control,
+                    style: .continuous
+                )
+                .fill(
+                    PortixColors.background.opacity(isHovered ? 0.09 : 0)
+                )
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .accessibilityLabel(title)
+    }
+}
+
+private struct PortixDialogSecondaryButton: View {
+    let title: String
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(PortixTypography.primaryButton)
+                .foregroundStyle(PortixColors.textPrimary)
+                .padding(.horizontal, 14)
+                .frame(height: PortixMetrics.primaryButtonHeight)
+                .background(
+                    isHovered
+                        ? PortixColors.textPrimary.opacity(0.07)
+                        : PortixColors.surface,
+                    in: RoundedRectangle(
+                        cornerRadius: PortixRadius.control,
+                        style: .continuous
+                    )
+                )
+                .overlay {
+                    RoundedRectangle(
+                        cornerRadius: PortixRadius.control,
+                        style: .continuous
+                    )
+                    .strokeBorder(PortixColors.border, lineWidth: 1)
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .accessibilityLabel(title)
+    }
+}
+
+private struct PortixDialogOverlayModifier<Dialog: View>: ViewModifier {
+    let isPresented: Bool
+    let dialog: Dialog
+
+    func body(content: Content) -> some View {
+        ZStack {
+            content
+                .disabled(isPresented)
+
+            if isPresented {
+                Color.black
+                    .opacity(0.38)
+                    .ignoresSafeArea()
+                    .contentShape(Rectangle())
+                    .onTapGesture {}
+                    .accessibilityHidden(true)
+
+                dialog
+                    .padding(16)
+            }
+        }
+        .animation(.easeOut(duration: 0.12), value: isPresented)
+    }
+}
+
+extension View {
+    func portixDialogOverlay<Dialog: View>(
+        isPresented: Bool,
+        @ViewBuilder dialog: () -> Dialog
+    ) -> some View {
+        modifier(
+            PortixDialogOverlayModifier(
+                isPresented: isPresented,
+                dialog: dialog()
+            )
+        )
+    }
+}
+
 #if DEBUG
 private struct PortixComponentGallery: View {
     @State private var searchText = ""

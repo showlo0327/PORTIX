@@ -45,8 +45,8 @@ struct UnifiedDeviceSidebarContent: View {
                 context: context
             )
         }
-        .alert(item: $deleteConfirmation) { confirmation in
-            deleteAlert(confirmation)
+        .sheet(item: $deleteConfirmation) { confirmation in
+            deleteDialog(confirmation)
         }
         .onChange(of: searchText) { _, newValue in
             if SidebarSearch.normalizedQuery(newValue).isEmpty {
@@ -574,34 +574,60 @@ struct UnifiedDeviceSidebarContent: View {
         model.sshConnectionState(forHostID: host.id) ?? .disconnected
     }
 
-    private func deleteAlert(_ confirmation: UnifiedDeleteConfirmation) -> Alert {
+    private func deleteDialog(
+        _ confirmation: UnifiedDeleteConfirmation
+    ) -> PortixAlertDialog {
         switch confirmation.kind {
         case .bluetooth(let device):
-            return Alert(
-                title: Text("删除蓝牙设备？"),
-                message: Text("“\(device.name)”将从常用设备和设备列表中删除。"),
-                primaryButton: .destructive(Text("删除")) {
+            return PortixAlertDialog(
+                title: "删除蓝牙设备？",
+                message: "“\(device.name)”将从常用设备和设备列表中删除。",
+                tone: .warning,
+                primaryTitle: "删除",
+                primarySystemImage: "trash",
+                isPrimaryDestructive: true,
+                secondaryTitle: "取消",
+                onPrimary: {
+                    deleteConfirmation = nil
                     model.deleteDevice(address: device.address)
                 },
-                secondaryButton: .cancel(Text("取消"))
+                onSecondary: {
+                    deleteConfirmation = nil
+                }
             )
         case .ssh(let host):
-            return Alert(
-                title: Text("删除 SSH 主机？"),
-                message: Text("“\(host.name)”及其已保存的加密凭据将被删除。"),
-                primaryButton: .destructive(Text("删除")) {
+            return PortixAlertDialog(
+                title: "删除 SSH 主机？",
+                message: "“\(host.name)”及其已保存的加密凭据将被删除。",
+                tone: .warning,
+                primaryTitle: "删除",
+                primarySystemImage: "trash",
+                isPrimaryDestructive: true,
+                secondaryTitle: "取消",
+                onPrimary: {
+                    deleteConfirmation = nil
                     sshManager.deleteHost(id: host.id)
                 },
-                secondaryButton: .cancel(Text("取消"))
+                onSecondary: {
+                    deleteConfirmation = nil
+                }
             )
         case .group(let group):
-            return Alert(
-                title: Text("删除设备分组？"),
-                message: Text("“\(group.name)”将被删除，组内蓝牙和 SSH 设备都会保留并移入“未分组”。"),
-                primaryButton: .destructive(Text("删除")) {
+            return PortixAlertDialog(
+                title: "删除设备分组？",
+                message: "“\(group.name)”将被删除，组内蓝牙和 SSH 设备都会保留并移入“未分组”。",
+                tone: .warning,
+                primaryTitle: "删除",
+                primarySystemImage: "trash",
+                isPrimaryDestructive: true,
+                secondaryTitle: "取消",
+                onPrimary: {
+                    deleteConfirmation = nil
                     model.deleteUnifiedGroup(id: group.id)
                 },
-                secondaryButton: .cancel(Text("取消"))
+                onSecondary: {
+                    deleteConfirmation = nil
+                }
             )
         }
     }

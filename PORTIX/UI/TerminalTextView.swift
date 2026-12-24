@@ -224,6 +224,14 @@ struct TerminalTextView: NSViewRepresentable {
 
 final class TerminalCanvasTextView: NSTextView {
     var isInputEnabled = false
+    var readClipboardString: () -> String? = {
+        NSPasteboard.general.string(forType: .string)
+    }
+    var writeClipboardString: (String) -> Void = { string in
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(string, forType: .string)
+    }
 
     private var terminalCursor = TerminalCursorSnapshot.origin
     private var applicationCursorKeys = false
@@ -347,6 +355,9 @@ final class TerminalCanvasTextView: NSTextView {
 
     override func keyDown(with event: NSEvent) {
         if event.modifierFlags.contains(.command) {
+            if handleClipboardKeyEquivalent(event) {
+                return
+            }
             super.keyDown(with: event)
             return
         }
@@ -406,6 +417,27 @@ final class TerminalCanvasTextView: NSTextView {
         send(Data(printable.utf8))
     }
 
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if handleClipboardKeyEquivalent(event) {
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    override func validateUserInterfaceItem(
+        _ item: NSValidatedUserInterfaceItem
+    ) -> Bool {
+        switch item.action {
+        case #selector(copy(_:)):
+            return selectedRange().length > 0
+        case #selector(paste(_:)):
+            return isInputEnabled
+                && readClipboardString()?.isEmpty == false
+        default:
+            return super.validateUserInterfaceItem(item)
+        }
+    }
+
     @objc override func copy(_ sender: Any?) {
         let range = selectedRange()
         guard range.length > 0,
@@ -413,18 +445,43 @@ final class TerminalCanvasTextView: NSTextView {
               !string.isEmpty else {
             return
         }
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(string, forType: .string)
+        writeClipboardString(string)
     }
 
     @objc override func paste(_ sender: Any?) {
         guard isInputEnabled,
-              let string = NSPasteboard.general.string(forType: .string),
+              let string = readClipboardString(),
               !string.isEmpty else {
             return
         }
         send(TerminalInputEncoder.pastedBytes(from: string, configuration: inputConfiguration))
+    }
+
+    private func handleClipboardKeyEquivalent(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown else { return false }
+        let modifiers = event.modifierFlags.intersection([
+            .command, .option, .control, .shift
+        ])
+        guard modifiers == .command,
+              let key = event.charactersIgnoringModifiers?.lowercased() else {
+            return false
+        }
+
+        switch key {
+        case "c":
+            guard selectedRange().length > 0 else { return false }
+            copy(nil)
+            return true
+        case "v":
+            guard isInputEnabled,
+                  readClipboardString()?.isEmpty == false else {
+                return false
+            }
+            paste(nil)
+            return true
+        default:
+            return false
+        }
     }
 
     private func sendArrow(_ arrow: TerminalArrowKey) {
