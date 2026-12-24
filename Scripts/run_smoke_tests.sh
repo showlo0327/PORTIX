@@ -34,6 +34,7 @@ xcrun swiftc \
   "$ROOT_DIR/PORTIX/Persistence/Database.swift" \
   "$ROOT_DIR/PORTIX/Sessions/SessionLogger.swift" \
   "$ROOT_DIR/PORTIX/Sessions/TerminalEmulator.swift" \
+  "$ROOT_DIR/PORTIX/UI/PortixTheme.swift" \
   "$ROOT_DIR/PORTIX/UI/TerminalTheme.swift" \
   "$ROOT_DIR/PORTIX/UI/TerminalTextView.swift" \
   "$ROOT_DIR/Tests/SmokeTests.swift" \

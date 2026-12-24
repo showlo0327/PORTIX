@@ -66,6 +66,7 @@ xcrun swiftc \
   "$ROOT_DIR/PORTIX/Transport/SSHTerminalTransportAdapter.swift" \
   "$ROOT_DIR/PORTIX/Bluetooth/BluetoothSPPTransport.swift" \
   "$ROOT_DIR/PORTIX/Sessions/SessionLogger.swift" \
+  "$ROOT_DIR/PORTIX/UI/PortixTheme.swift" \
   "$ROOT_DIR/PORTIX/UI/TerminalTheme.swift" \
   "$ROOT_DIR/PORTIX/Sessions/TerminalEmulator.swift" \
   "$ROOT_DIR/PORTIX/Sessions/TerminalSession.swift" \

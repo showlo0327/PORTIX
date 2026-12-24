@@ -1,48 +1,24 @@
 import AppKit
 
 enum TerminalTheme {
-    static let regularFont = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
-    static let boldFont = NSFont.monospacedSystemFont(ofSize: 13, weight: .semibold)
+    static let regularFont = NSFont.monospacedSystemFont(
+        ofSize: PortixTypography.terminalPointSize,
+        weight: .regular
+    )
+    static let boldFont = NSFont.monospacedSystemFont(
+        ofSize: PortixTypography.terminalPointSize,
+        weight: .semibold
+    )
     static let lineHeight: CGFloat = 18
 
-    static let workspaceBackground = dynamic(
-        light: 0xEFEFF2,
-        dark: 0x1C1D21,
-        lightHighContrast: 0xE4E4E8,
-        darkHighContrast: 0x17181C
-    )
-    static let background = dynamic(
-        light: 0xFFFFFF,
-        dark: 0x0C0F14,
-        lightHighContrast: 0xFFFFFF,
-        darkHighContrast: 0x07090D
-    )
-    static let canvasBorder = dynamic(
-        light: 0xD4D4DA,
-        dark: 0x40434B,
-        lightHighContrast: 0xA4A4AC,
-        darkHighContrast: 0x737985
-    )
-    static let cursorFocused = dynamic(
-        light: 0x0A66D8,
-        dark: 0x58A6FF,
-        lightHighContrast: 0x0645A5,
-        darkHighContrast: 0xA5D6FF
-    )
-    static let cursorText = dynamic(
-        light: 0xFFFFFF,
-        dark: 0x0C0F14,
-        lightHighContrast: 0xFFFFFF,
-        darkHighContrast: 0x07090D
-    )
-    static let cursorInactive = dynamic(
-        light: 0x9AA1AB,
-        dark: 0x68717D,
-        lightHighContrast: 0x6B7280,
-        darkHighContrast: 0x8A94A1
-    )
-    static let foreground = dynamic(light: 0x202327, dark: 0xE6E8EB, lightHighContrast: 0x111315, darkHighContrast: 0xFFFFFF)
-    static let muted = dynamic(light: 0x6B7280, dark: 0x8B949E, lightHighContrast: 0x4B5563, darkHighContrast: 0xAEB7C0)
+    static let workspaceBackground = PortixColors.nsColor(.background)
+    static let background = PortixColors.nsColor(.canvas)
+    static let canvasBorder = PortixColors.nsColor(.border)
+    static let cursorFocused = PortixColors.nsColor(.accentForeground)
+    static let cursorText = PortixColors.nsColor(.onAccentForeground)
+    static let cursorInactive = PortixColors.nsColor(.textSecondary)
+    static let foreground = PortixColors.nsColor(.textPrimary)
+    static let muted = PortixColors.nsColor(.textSecondary)
 
     static func ansi(_ color: TerminalColor) -> NSColor {
         if case .rgb(let red, let green, let blue) = color {
@@ -70,38 +46,38 @@ enum TerminalTheme {
         }
         if dark {
             switch color {
-            case .black: return fixed(0x484F58)
-            case .red: return fixed(0xFF7B72)
-            case .green: return fixed(0x3FB950)
-            case .yellow: return fixed(0xD29922)
-            case .blue: return fixed(0x58A6FF)
-            case .magenta: return fixed(0xBC8CFF)
-            case .cyan: return fixed(0x39C5CF)
-            case .white: return fixed(0xB1BAC4)
-            case .brightBlack: return fixed(0x6E7681)
-            case .brightRed: return fixed(0xFFA198)
-            case .brightGreen: return fixed(0x56D364)
-            case .brightYellow: return fixed(0xE3B341)
-            case .brightBlue: return fixed(0x79C0FF)
-            case .brightMagenta: return fixed(0xD2A8FF)
-            case .brightCyan: return fixed(0x56D4DD)
-            case .brightWhite: return fixed(0xF0F6FC)
+            case .black: return fixed(0x7C8782)
+            case .red: return fixed(0xFF7B7B)
+            case .green: return fixed(0x8FD14F)
+            case .yellow: return fixed(0xE5B45C)
+            case .blue: return fixed(0x6CB6FF)
+            case .magenta: return fixed(0xD49BFF)
+            case .cyan: return fixed(0x59D3D3)
+            case .white: return fixed(0xD7DDD9)
+            case .brightBlack: return fixed(0x8A9690)
+            case .brightRed: return fixed(0xFF9D9D)
+            case .brightGreen: return fixed(0xA3E635)
+            case .brightYellow: return fixed(0xFFD166)
+            case .brightBlue: return fixed(0x8CC8FF)
+            case .brightMagenta: return fixed(0xE2B8FF)
+            case .brightCyan: return fixed(0x7FE0D8)
+            case .brightWhite: return fixed(0xFFFFFF)
             case .rgb: return foreground
             }
         }
         switch color {
-        case .black: return fixed(0x24292F)
-        case .red: return fixed(0xCF222E)
-        case .green: return fixed(0x116329)
-        case .yellow: return fixed(0x7D4E00)
-        case .blue: return fixed(0x0969DA)
-        case .magenta: return fixed(0x8250DF)
-        case .cyan: return fixed(0x0E7490)
-        case .white: return fixed(0x6E7781)
-        case .brightBlack: return fixed(0x4B5563)
+        case .black: return fixed(0x1B221E)
+        case .red: return fixed(0xB42318)
+        case .green: return fixed(0x3F7D0A)
+        case .yellow: return fixed(0x8A5600)
+        case .blue: return fixed(0x0B65C2)
+        case .magenta: return fixed(0x7D3CB5)
+        case .cyan: return fixed(0x0B6B78)
+        case .white: return fixed(0x66726C)
+        case .brightBlack: return fixed(0x4B5650)
         case .brightRed: return fixed(0xB42318)
-        case .brightGreen: return fixed(0x0B6B2F)
-        case .brightYellow: return fixed(0x7A4B00)
+        case .brightGreen: return fixed(0x347300)
+        case .brightYellow: return fixed(0x7D4E00)
         case .brightBlue: return fixed(0x0550AE)
         case .brightMagenta: return fixed(0x6639BA)
         case .brightCyan: return fixed(0x0B6270)
@@ -150,24 +126,6 @@ enum TerminalTheme {
             case .brightCyan: return fixed(0x064854)
             case .brightWhite: return fixed(0x1F2937)
             case .rgb: return foreground
-            }
-        }
-    }
-
-    private static func dynamic(
-        light: UInt32,
-        dark: UInt32,
-        lightHighContrast: UInt32,
-        darkHighContrast: UInt32
-    ) -> NSColor {
-        NSColor(name: nil) { appearance in
-            let darkMode = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-            switch (darkMode, contrast) {
-            case (false, false): return fixed(light)
-            case (true, false): return fixed(dark)
-            case (false, true): return fixed(lightHighContrast)
-            case (true, true): return fixed(darkHighContrast)
             }
         }
     }

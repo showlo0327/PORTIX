@@ -1,6 +1,9 @@
 import AppKit
 import SwiftUI
 
+// Stage 1 introduces the shared visual language in `PortixTheme` and
+// `PortixComponents`. These `BC*` declarations remain the compatibility layer
+// for existing screens and are migrated screen by screen in later stages.
 enum BCSpace {
     static let x1: CGFloat = 4
     static let x2: CGFloat = 8

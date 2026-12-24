@@ -2671,12 +2671,35 @@ struct PORTIXSmokeTests {
         let darkForeground = resolved(TerminalTheme.foreground, in: dark)
         let lightWorkspace = resolved(TerminalTheme.workspaceBackground, in: aqua)
         let darkWorkspace = resolved(TerminalTheme.workspaceBackground, in: dark)
+        let lightAnsiGreen = resolved(TerminalTheme.ansi(.brightGreen), in: aqua)
+        let darkAnsiGreen = resolved(TerminalTheme.ansi(.brightGreen), in: dark)
 
-        precondition(lightBackground.brightnessComponent > darkBackground.brightnessComponent + 0.5)
-        precondition(lightForeground.brightnessComponent < 0.3)
-        precondition(darkForeground.brightnessComponent > 0.75)
-        precondition(lightBackground.brightnessComponent > lightWorkspace.brightnessComponent + 0.05)
-        precondition(darkBackground.brightnessComponent < darkWorkspace.brightnessComponent - 0.03)
+        precondition(rgbHex(lightBackground) == 0xFCFDFB)
+        precondition(rgbHex(darkBackground) == 0x070908)
+        precondition(rgbHex(lightForeground) == 0x1B221E)
+        precondition(rgbHex(darkForeground) == 0xD7DDD9)
+        precondition(rgbHex(lightWorkspace) == 0xEEF0EC)
+        precondition(rgbHex(darkWorkspace) == 0x0B0D0C)
+        precondition(rgbHex(lightAnsiGreen) == 0x347300)
+        precondition(rgbHex(darkAnsiGreen) == 0xA3E635)
+        precondition(PortixThemeMode.system.preferredColorScheme == nil)
+        precondition(PortixThemeMode.system.appearance == nil)
+        precondition(PortixThemeMode.light.preferredColorScheme == .light)
+        precondition(PortixThemeMode.dark.preferredColorScheme == .dark)
+        precondition(
+            rgbHex(PortixPalette.lightHighContrast.nsColor(.background)) == 0xE2E6DF
+        )
+        precondition(
+            rgbHex(PortixPalette.darkHighContrast.nsColor(.background)) == 0x050706
+        )
+    }
+
+    private static func rgbHex(_ color: NSColor) -> UInt32 {
+        let resolved = color.usingColorSpace(.sRGB)!
+        let red = UInt32(round(resolved.redComponent * 255))
+        let green = UInt32(round(resolved.greenComponent * 255))
+        let blue = UInt32(round(resolved.blueComponent * 255))
+        return (red << 16) | (green << 8) | blue
     }
 
     @MainActor
