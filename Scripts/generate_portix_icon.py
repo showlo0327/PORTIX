@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import colorsys
 import json
 from pathlib import Path
 
@@ -19,6 +20,9 @@ TILE_SIZE = 824
 TILE_X = 100
 TILE_Y = 78
 TILE_RADIUS = 184
+THEME_GREEN = (163, 230, 53)  # PortixColors.accent / #A3E635
+BLUE_BADGE_CENTER = (950, 585)
+BLUE_BADGE_RADIUS = 150
 
 
 def rounded_mask(size: int, radius: int, inset: int = 0) -> Image.Image:
@@ -44,8 +48,56 @@ def shadow_layer(mask: Image.Image, blur: float, offset_y: int, opacity: float) 
     return layer
 
 
+def recolor_blue_bluetooth_badge(image: Image.Image) -> Image.Image:
+    """Map the blue badge gradient to PORTIX lime while retaining its shading."""
+    result = image.convert("RGB")
+    pixels = result.load()
+
+    source_blue = (23, 92, 242)
+    source_h, source_s, source_v = colorsys.rgb_to_hsv(
+        *(channel / 255 for channel in source_blue)
+    )
+    target_h, target_s, target_v = colorsys.rgb_to_hsv(
+        *(channel / 255 for channel in THEME_GREEN)
+    )
+    saturation_scale = target_s / source_s
+    value_scale = target_v / source_v
+
+    cx, cy = BLUE_BADGE_CENTER
+    radius_squared = BLUE_BADGE_RADIUS * BLUE_BADGE_RADIUS
+    for y in range(cy - BLUE_BADGE_RADIUS, cy + BLUE_BADGE_RADIUS + 1):
+        for x in range(cx - BLUE_BADGE_RADIUS, cx + BLUE_BADGE_RADIUS + 1):
+            if (x - cx) ** 2 + (y - cy) ** 2 > radius_squared:
+                continue
+
+            red, green, blue = pixels[x, y]
+            hue, saturation, value = colorsys.rgb_to_hsv(
+                red / 255,
+                green / 255,
+                blue / 255,
+            )
+            if not (
+                0.52 <= hue <= 0.72
+                and saturation >= 0.025
+                and value >= 0.25
+                and blue > red + 2
+                and blue > green
+            ):
+                continue
+
+            recolored = colorsys.hsv_to_rgb(
+                target_h,
+                min(1.0, saturation * saturation_scale),
+                min(1.0, value * value_scale),
+            )
+            pixels[x, y] = tuple(round(channel * 255) for channel in recolored)
+
+    return result
+
+
 def main() -> None:
-    source = Image.open(SOURCE).convert("RGB")
+    source = recolor_blue_bluetooth_badge(Image.open(SOURCE))
+    source.save(SOURCE, format="PNG", optimize=True)
 
     # Crop the supplied rounded-square tile itself, excluding the surrounding
     # off-white backdrop. The crop is supersampled to the final macOS icon tile.

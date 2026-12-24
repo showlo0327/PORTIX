@@ -110,17 +110,10 @@ struct AppTopBar: View {
 
     private var brand: some View {
         HStack(spacing: PortixSpacing.x2) {
-            Text(">_")
-                .font(PortixTypography.brandMark)
-                .foregroundStyle(PortixColors.onAccent)
-                .frame(width: 27, height: 22)
-                .background(
-                    PortixColors.accent,
-                    in: RoundedRectangle(
-                        cornerRadius: PortixRadius.logo,
-                        style: .continuous
-                    )
-                )
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: 27, height: 27)
                 .accessibilityHidden(true)
 
             Text("PORTIX")
