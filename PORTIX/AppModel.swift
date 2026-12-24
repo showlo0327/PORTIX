@@ -830,6 +830,174 @@ extension AppModel {
         }
     }
 
+    func unifiedSidebarItems(in unifiedGroupID: String?) -> [UnifiedSidebarItem] {
+        let bluetoothGroupID: UUID?
+        let sshGroupID: UUID?
+
+        if let unifiedGroupID {
+            guard let group = unifiedDeviceGroups.first(where: { $0.id == unifiedGroupID }) else {
+                return []
+            }
+            bluetoothGroupID = group.bluetoothGroupID
+            sshGroupID = group.sshGroupID
+        } else {
+            bluetoothGroupID = nil
+            sshGroupID = nil
+        }
+
+        var items = devices
+            .filter { $0.groupID == bluetoothGroupID }
+            .map(UnifiedSidebarItem.bluetooth)
+        items.append(
+            contentsOf: sshHostManager.hosts
+                .filter { $0.groupID == sshGroupID }
+                .map(UnifiedSidebarItem.ssh)
+        )
+        return UnifiedSidebarOrder.sorted(items)
+    }
+
+    /// Moves one unified row and persists numeric ranks into the existing
+    /// Bluetooth and SSH sort-order columns. No grouping tables or schema are
+    /// changed.
+    func moveUnifiedDevice(
+        _ itemID: UnifiedDeviceSelection,
+        toGroupID targetGroupID: String?,
+        before targetID: UnifiedDeviceSelection?
+    ) {
+        guard itemID != targetID,
+              let movedItem = unifiedSidebarItem(for: itemID) else {
+            return
+        }
+        if let targetGroupID,
+           !unifiedDeviceGroups.contains(where: { $0.id == targetGroupID }) {
+            errorMessage = "分组不存在"
+            return
+        }
+
+        let sourceGroupID = unifiedGroupID(containing: itemID)
+        let destinationItems = unifiedSidebarItems(in: targetGroupID)
+            .filter { $0.id != itemID }
+        let reorderedDestination = UnifiedSidebarOrder.moving(
+            movedItem,
+            in: destinationItems,
+            before: targetID
+        )
+        let reorderedSource: [UnifiedSidebarItem]
+        if sourceGroupID != targetGroupID {
+            reorderedSource = unifiedSidebarItems(in: sourceGroupID)
+                .filter { $0.id != itemID }
+        } else {
+            reorderedSource = []
+        }
+
+        do {
+            if !reorderedSource.isEmpty {
+                try persistUnifiedOrder(reorderedSource, in: sourceGroupID)
+            }
+            try persistUnifiedOrder(reorderedDestination, in: targetGroupID)
+            devices = try database.loadDevices()
+            sshHostManager.load()
+            errorMessage = nil
+        } catch {
+            devices = (try? database.loadDevices()) ?? devices
+            sshHostManager.load()
+            errorMessage = sshHostManager.errorMessage
+                ?? Database.describe(error)
+        }
+    }
+
+    private func unifiedSidebarItem(
+        for selection: UnifiedDeviceSelection
+    ) -> UnifiedSidebarItem? {
+        switch selection {
+        case .bluetooth(let address):
+            guard let device = devices.first(where: { $0.address == address }) else {
+                return nil
+            }
+            return .bluetooth(device)
+        case .ssh(let id):
+            guard let host = sshHostManager.host(id: id) else { return nil }
+            return .ssh(host)
+        }
+    }
+
+    private func unifiedGroupID(containing selection: UnifiedDeviceSelection) -> String? {
+        switch selection {
+        case .bluetooth(let address):
+            guard let groupID = devices.first(where: { $0.address == address })?.groupID else {
+                return nil
+            }
+            return unifiedDeviceGroups.first(where: {
+                $0.bluetoothGroupID == groupID
+            })?.id
+        case .ssh(let id):
+            guard let groupID = sshHostManager.host(id: id)?.groupID else {
+                return nil
+            }
+            return unifiedDeviceGroups.first(where: {
+                $0.sshGroupID == groupID
+            })?.id
+        }
+    }
+
+    private func persistUnifiedOrder(
+        _ items: [UnifiedSidebarItem],
+        in unifiedGroupID: String?
+    ) throws {
+        let group = unifiedGroupID.flatMap { id in
+            unifiedDeviceGroups.first(where: { $0.id == id })
+        }
+        guard unifiedGroupID == nil || group != nil else {
+            throw UnifiedSidebarOrderError.missingGroup
+        }
+
+        var bluetoothGroupID = group?.bluetoothGroupID
+        var sshGroupID = group?.sshGroupID
+
+        if items.contains(where: { if case .bluetooth = $0 { return true } else { return false } }),
+           let unifiedGroupID,
+           bluetoothGroupID == nil {
+            guard let created = ensureBluetoothGroup(forUnifiedGroupID: unifiedGroupID) else {
+                throw UnifiedSidebarOrderError.bluetoothPersistence
+            }
+            bluetoothGroupID = created
+        }
+        if items.contains(where: { if case .ssh = $0 { return true } else { return false } }),
+           let unifiedGroupID,
+           sshGroupID == nil {
+            guard let created = ensureSSHGroup(forUnifiedGroupID: unifiedGroupID) else {
+                throw UnifiedSidebarOrderError.sshPersistence
+            }
+            sshGroupID = created
+        }
+
+        var sshUpdates: [(id: UUID, groupID: UUID?, sortOrder: Int)] = []
+        for (rank, item) in items.enumerated() {
+            switch item {
+            case .bluetooth(let original):
+                guard var updated = devices.first(where: {
+                    $0.address == original.address
+                }) else {
+                    continue
+                }
+                updated.groupID = bluetoothGroupID
+                updated.sortOrder = rank
+                try database.saveDevice(updated)
+            case .ssh(let original):
+                sshUpdates.append((
+                    id: original.id,
+                    groupID: sshGroupID,
+                    sortOrder: rank
+                ))
+            }
+        }
+
+        if !sshUpdates.isEmpty,
+           !sshHostManager.updateUnifiedHostOrder(sshUpdates) {
+            throw UnifiedSidebarOrderError.sshPersistence
+        }
+    }
+
     @discardableResult
     func addUnifiedGroup(name: String) -> Bool {
         let normalized = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -993,28 +1161,22 @@ extension AppModel {
         address: String,
         groupID: String?
     ) {
-        guard let groupID else {
-            moveDevice(address: address, toGroup: nil, before: nil)
-            return
-        }
-        guard let bluetoothID = ensureBluetoothGroup(forUnifiedGroupID: groupID) else {
-            return
-        }
-        moveDevice(address: address, toGroup: bluetoothID, before: nil)
+        moveUnifiedDevice(
+            .bluetooth(address),
+            toGroupID: groupID,
+            before: nil
+        )
     }
 
     func moveSSHHostToUnifiedGroup(
         hostID: UUID,
         groupID: String?
     ) {
-        guard let groupID else {
-            sshHostManager.moveHost(id: hostID, toGroup: nil)
-            return
-        }
-        guard let sshID = ensureSSHGroup(forUnifiedGroupID: groupID) else {
-            return
-        }
-        sshHostManager.moveHost(id: hostID, toGroup: sshID)
+        moveUnifiedDevice(
+            .ssh(hostID),
+            toGroupID: groupID,
+            before: nil
+        )
     }
 
     func ensureUnifiedGroupsForSSH() {
@@ -1073,4 +1235,10 @@ private struct UnifiedGroupAccumulator {
     var isExpanded: Bool
     var bluetoothGroupID: UUID?
     var sshGroupID: UUID?
+}
+
+private enum UnifiedSidebarOrderError: Error {
+    case missingGroup
+    case bluetoothPersistence
+    case sshPersistence
 }

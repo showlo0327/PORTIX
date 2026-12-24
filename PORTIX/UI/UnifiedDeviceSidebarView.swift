@@ -2,42 +2,9 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-private enum UnifiedSidebarItem: Identifiable {
-    case bluetooth(DeviceRecord)
-    case ssh(SSHHostRecord)
-
-    var id: UnifiedDeviceSelection {
-        switch self {
-        case .bluetooth(let device):
-            return .bluetooth(device.address)
-        case .ssh(let host):
-            return .ssh(host.id)
-        }
-    }
-
-    var name: String {
-        switch self {
-        case .bluetooth(let device):
-            return device.name
-        case .ssh(let host):
-            return host.name
-        }
-    }
-
-    var lastConnectedAt: Date? {
-        switch self {
-        case .bluetooth(let device):
-            return device.lastConnectedAt
-        case .ssh(let host):
-            return host.lastConnectedAt
-        }
-    }
-}
-
 struct UnifiedDeviceSidebarContent: View {
     @ObservedObject var model: AppModel
     @ObservedObject var sshManager: SSHHostManagementModel
-    var showsBrandHeader = true
 
     @State private var selection: UnifiedDeviceSelection?
     @State private var deviceEditor: DeviceEditorContext?
@@ -46,17 +13,20 @@ struct UnifiedDeviceSidebarContent: View {
     @State private var deleteConfirmation: UnifiedDeleteConfirmation?
     @State private var draggedGroupID: String?
     @State private var dropTargetGroupID: String?
+    @State private var draggedDeviceSelection: UnifiedDeviceSelection?
+    @State private var deviceDropTargetID: UnifiedDeviceSelection?
+    @State private var searchText = ""
+    @State private var searchCollapsedGroupIDs: Set<String> = []
 
     var body: some View {
         VStack(spacing: 0) {
-            if showsBrandHeader {
-                brandHeader
-                Divider()
-            }
-            sidebarControls
-            Divider()
-            deviceList
+            sidebarHeader
+            PortixDivider()
+            sidebarBody
+            PortixDivider()
+            footer
         }
+        .background(PortixColors.chrome)
         .sheet(item: $deviceEditor) { context in
             DeviceEditorView(context: context)
                 .environmentObject(model)
@@ -76,6 +46,11 @@ struct UnifiedDeviceSidebarContent: View {
         .onChange(of: selection) { _, newSelection in
             applySelection(newSelection)
         }
+        .onChange(of: searchText) { _, newValue in
+            if SidebarSearch.normalizedQuery(newValue).isEmpty {
+                searchCollapsedGroupIDs.removeAll()
+            }
+        }
         .onChange(of: model.selectedDeviceAddress) { _, _ in
             if model.sidebarMode == .bluetooth {
                 selection = model.selectedDeviceAddress.map(UnifiedDeviceSelection.bluetooth)
@@ -88,121 +63,200 @@ struct UnifiedDeviceSidebarContent: View {
         }
     }
 
-    private var brandHeader: some View {
-        HStack(spacing: BCSpace.x2) {
-            Image(nsImage: NSApp.applicationIconImage)
-                .resizable()
-                .interpolation(.high)
-                .frame(width: 22, height: 22)
+    private var sidebarHeader: some View {
+        VStack(spacing: 14) {
+            AddConnectionButton()
+                .environmentObject(model)
 
-            VStack(alignment: .leading, spacing: 0) {
-                Text("PORTIX")
-                    .font(BCFont.brandTitle)
-                    .foregroundStyle(BCColor.primaryText)
-                    .accessibilityAddTraits(.isHeader)
-                Text("Super powered by 关耳同学 · Professional Network Terminal")
-                    .font(BCFont.brandSubtitle)
-                    .foregroundStyle(BCColor.secondaryText)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Spacer(minLength: 0)
+            PortixSearchField(
+                text: $searchText,
+                prompt: "搜索已保存连接"
+            )
         }
-        .padding(.horizontal, BCSpace.x3)
-        .padding(.top, 14)
-        .padding(.bottom, 10)
+        .padding(.horizontal, PortixSpacing.x3)
+        .padding(.top, PortixSpacing.x3)
+        .padding(.bottom, 14)
     }
 
-    private var sidebarControls: some View {
-        HStack {
-            Text("设备")
-                .font(BCFont.sectionHeader)
-                .foregroundStyle(BCColor.secondaryText)
-            Spacer()
-            Button {
-                groupEditor = UnifiedGroupEditorContext(mode: .add)
-            } label: {
-                Label("新建分组", systemImage: "folder.badge.plus")
-                    .labelStyle(.iconOnly)
-                    .font(.system(size: 12, weight: .medium))
-                    .frame(width: 24, height: 24)
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(BCColor.secondaryText)
-            .help("新建设备分组")
+    @ViewBuilder
+    private var sidebarBody: some View {
+        if isSearching && !hasSearchResults {
+            searchEmptyState
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            deviceList
         }
-        .padding(.horizontal, BCSpace.x3)
-        .padding(.vertical, BCSpace.x2)
     }
 
     private var deviceList: some View {
         List(selection: $selection) {
-            commonBluetoothSection
+            commonBluetoothRows
+            ungroupedRows
 
-            Section {
-                let items = ungroupedItems()
-                if items.isEmpty {
-                    emptyRow("暂无未分组设备")
-                } else {
-                    ForEach(items) { item in
-                        deviceRow(item)
-                    }
-                }
-            } header: {
-                BCSectionHeader(
-                    title: "未分组",
-                    systemImage: "tray",
-                    count: ungroupedItems().count
-                )
-                .textCase(nil)
-            }
-
-            ForEach(model.unifiedDeviceGroups) { group in
-                Section {
-                    if group.isExpanded {
-                        let items = items(in: group)
-                        if items.isEmpty {
-                            emptyRow("此分组中暂无设备")
-                        } else {
-                            ForEach(items) { item in
-                                deviceRow(item)
-                            }
-                        }
-                    }
-                } header: {
-                    unifiedGroupHeader(group)
-                        .textCase(nil)
-                }
+            ForEach(visibleGroups) { group in
+                groupRows(group)
             }
         }
-        .listStyle(.sidebar)
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(PortixColors.chrome)
     }
 
-    private var commonBluetoothSection: some View {
-        Section {
-            if model.favoriteDevices.isEmpty {
-                Text("暂无常用蓝牙适配器。点击“+”连接蓝牙适配器。")
-                    .font(BCFont.caption)
-                    .foregroundStyle(BCColor.secondaryText)
-                    .padding(.vertical, 5)
-            } else {
-                ForEach(sortedFavoriteBluetoothDevices) { device in
-                    unifiedBluetoothRow(device)
-                }
-            }
-        } header: {
-            BCSectionHeader(
+    @ViewBuilder
+    private var commonBluetoothRows: some View {
+        let favorites = displayedFavoriteDevices
+        if !isSearching || !favorites.isEmpty {
+            SidebarStaticSectionHeader(
                 title: "常用蓝牙适配器",
                 systemImage: "star.fill",
-                count: model.favoriteDevices.count
+                systemImageTint: PortixColors.accentForeground,
+                count: favorites.count
             )
-            .textCase(nil)
+            .padding(.top, 4)
+            .sidebarListRow()
+            .selectionDisabled(true)
+
+            if favorites.isEmpty {
+                SidebarEmptyRow(text: "暂无常用蓝牙适配器")
+                    .sidebarListRow()
+                    .selectionDisabled(true)
+            } else {
+                ForEach(favorites) { device in
+                    unifiedBluetoothRow(
+                        device,
+                        inGroupID: nil,
+                        allowsDragging: false
+                    )
+                }
+            }
         }
     }
 
-    private var sortedFavoriteBluetoothDevices: [DeviceRecord] {
-        model.favoriteDevices.sorted {
+    @ViewBuilder
+    private var ungroupedRows: some View {
+        let items = displayedUngroupedItems
+        if !isSearching || !items.isEmpty {
+            SidebarStaticSectionHeader(
+                title: "未分组",
+                systemImage: "tray",
+                count: items.count
+            )
+            .padding(.top, 8)
+            .sidebarListRow()
+            .selectionDisabled(true)
+
+            if items.isEmpty {
+                SidebarEmptyRow(text: "暂无未分组设备")
+                    .sidebarListRow()
+                    .selectionDisabled(true)
+            } else {
+                ForEach(items) { item in
+                    deviceRow(item, inGroupID: nil)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func groupRows(_ group: UnifiedDeviceGroup) -> some View {
+        let items = displayedItems(in: group)
+        groupHeaderRow(group, matchingCount: items.count)
+            .padding(.top, 8)
+            .sidebarListRow()
+            .selectionDisabled(true)
+
+        if isGroupExpanded(group) {
+            if items.isEmpty {
+                SidebarEmptyRow(text: "此分组中暂无设备")
+                    .sidebarListRow()
+                    .selectionDisabled(true)
+            } else {
+                ForEach(items) { item in
+                    deviceRow(item, inGroupID: group.id)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func groupHeaderRow(
+        _ group: UnifiedDeviceGroup,
+        matchingCount: Int
+    ) -> some View {
+        let header = UnifiedGroupHeader(
+            group: group,
+            isExpanded: isGroupExpanded(group),
+            deviceCount: matchingCount,
+            isDragging: draggedGroupID == group.id,
+            isDropTarget: dropTargetGroupID == group.id,
+            toggle: {
+                toggleGroup(group)
+            },
+            rename: {
+                groupEditor = UnifiedGroupEditorContext(mode: .rename(group))
+            },
+            delete: {
+                deleteConfirmation = UnifiedDeleteConfirmation(group: group)
+            }
+        )
+
+        if isSearching {
+            header
+        } else {
+            header
+                .onDrag {
+                    draggedGroupID = group.id
+                    draggedDeviceSelection = nil
+                    return NSItemProvider(object: group.id as NSString)
+                }
+                .onDrop(
+                    of: [UTType.text],
+                    delegate: UnifiedGroupDropDelegate(
+                        targetID: group.id,
+                        draggedGroupID: $draggedGroupID,
+                        dropTargetGroupID: $dropTargetGroupID,
+                        move: model.moveUnifiedGroup
+                    )
+                )
+        }
+    }
+
+    private var footer: some View {
+        SidebarFooterButton(title: "新建分组", systemImage: "folder.badge.plus") {
+            groupEditor = UnifiedGroupEditorContext(mode: .add)
+        }
+        .padding(.horizontal, PortixSpacing.x3)
+        .padding(.top, PortixSpacing.x1)
+        .padding(.bottom, PortixSpacing.x3)
+    }
+
+    private var searchEmptyState: some View {
+        VStack(spacing: PortixSpacing.x2) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 20, weight: .regular))
+                .foregroundStyle(PortixColors.textSecondary)
+            Text("没有匹配的设备")
+                .font(PortixTypography.primaryMedium)
+                .foregroundStyle(PortixColors.textPrimary)
+            Text("试试名称、地址、端口、用户名或备注")
+                .font(PortixTypography.caption)
+                .foregroundStyle(PortixColors.textSecondary)
+                .multilineTextAlignment(.center)
+        }
+        .padding(.horizontal, PortixSpacing.x4)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var normalizedQuery: String {
+        SidebarSearch.normalizedQuery(searchText)
+    }
+
+    private var isSearching: Bool {
+        !normalizedQuery.isEmpty
+    }
+
+    private var displayedFavoriteDevices: [DeviceRecord] {
+        let favorites = model.favoriteDevices.sorted {
             switch ($0.lastConnectedAt, $1.lastConnectedAt) {
             case let (left?, right?) where left != right:
                 return left > right
@@ -214,54 +268,81 @@ struct UnifiedDeviceSidebarContent: View {
                 return $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
             }
         }
+        guard isSearching else { return favorites }
+        return favorites.filter {
+            SidebarSearch.matches(query: searchText, device: $0)
+        }
     }
 
-    private func ungroupedItems() -> [UnifiedSidebarItem] {
-        var result = model.devices(in: nil).map(UnifiedSidebarItem.bluetooth)
-        result.append(contentsOf: sshManager.hosts(in: nil).map(UnifiedSidebarItem.ssh))
-        return sortItems(result)
+    private var displayedUngroupedItems: [UnifiedSidebarItem] {
+        filter(model.unifiedSidebarItems(in: nil))
     }
 
-    private func items(in group: UnifiedDeviceGroup) -> [UnifiedSidebarItem] {
-        var result: [UnifiedSidebarItem] = []
-        if let bluetoothGroupID = group.bluetoothGroupID {
-            result.append(
-                contentsOf: model.devices(in: bluetoothGroupID).map(UnifiedSidebarItem.bluetooth)
+    private var visibleGroups: [UnifiedDeviceGroup] {
+        let groups = model.unifiedDeviceGroups
+        guard isSearching else { return groups }
+        return groups.filter { !displayedItems(in: $0).isEmpty }
+    }
+
+    private var hasSearchResults: Bool {
+        !displayedFavoriteDevices.isEmpty
+            || !displayedUngroupedItems.isEmpty
+            || model.unifiedDeviceGroups.contains { !displayedItems(in: $0).isEmpty }
+    }
+
+    private func displayedItems(in group: UnifiedDeviceGroup) -> [UnifiedSidebarItem] {
+        filter(model.unifiedSidebarItems(in: group.id))
+    }
+
+    private func filter(_ items: [UnifiedSidebarItem]) -> [UnifiedSidebarItem] {
+        guard isSearching else { return items }
+        return items.filter {
+            SidebarSearch.matches(query: searchText, item: $0)
+        }
+    }
+
+    private func isGroupExpanded(_ group: UnifiedDeviceGroup) -> Bool {
+        if isSearching {
+            return !searchCollapsedGroupIDs.contains(group.id)
+        }
+        return group.isExpanded
+    }
+
+    private func toggleGroup(_ group: UnifiedDeviceGroup) {
+        if isSearching {
+            if searchCollapsedGroupIDs.contains(group.id) {
+                searchCollapsedGroupIDs.remove(group.id)
+            } else {
+                searchCollapsedGroupIDs.insert(group.id)
+            }
+        } else {
+            model.setUnifiedGroupExpanded(
+                id: group.id,
+                isExpanded: !group.isExpanded
             )
         }
-        if let sshGroupID = group.sshGroupID {
-            result.append(
-                contentsOf: sshManager.hosts(in: sshGroupID).map(UnifiedSidebarItem.ssh)
-            )
-        }
-        return sortItems(result)
-    }
-
-    private func sortItems(_ items: [UnifiedSidebarItem]) -> [UnifiedSidebarItem] {
-        items.sorted {
-            $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
-        }
-    }
-
-    private func emptyRow(_ text: String) -> some View {
-        Text(text)
-            .font(BCFont.caption)
-            .foregroundStyle(BCColor.tertiaryText)
-            .padding(.vertical, 4)
     }
 
     @ViewBuilder
-    private func deviceRow(_ item: UnifiedSidebarItem) -> some View {
+    private func deviceRow(
+        _ item: UnifiedSidebarItem,
+        inGroupID groupID: String?
+    ) -> some View {
         switch item {
         case .bluetooth(let device):
-            unifiedBluetoothRow(device)
+            unifiedBluetoothRow(device, inGroupID: groupID, allowsDragging: true)
         case .ssh(let host):
-            unifiedSSHRow(host)
+            unifiedSSHRow(host, inGroupID: groupID)
         }
     }
 
-    private func unifiedBluetoothRow(_ device: DeviceRecord) -> some View {
-        UnifiedDeviceRow(
+    @ViewBuilder
+    private func unifiedBluetoothRow(
+        _ device: DeviceRecord,
+        inGroupID groupID: String?,
+        allowsDragging: Bool
+    ) -> some View {
+        let row = UnifiedDeviceRow(
             title: device.name,
             detail: device.address,
             note: device.notes,
@@ -269,36 +350,86 @@ struct UnifiedDeviceSidebarContent: View {
             isFavorite: device.isFavorite,
             isEnabled: true,
             state: bluetoothState(for: device),
+            isSelected: allowsDragging && selection == .bluetooth(device.address),
+            isDropTarget: deviceDropTargetID == .bluetooth(device.address),
             toggleFavorite: {
                 model.toggleFavorite(address: device.address)
             }
         )
-        .tag(UnifiedDeviceSelection.bluetooth(device.address))
-        .onTapGesture {
-            model.selectedDeviceAddress = device.address
-            model.sidebarMode = .bluetooth
-        }
-        .onTapGesture(count: 2) {
-            model.selectedDeviceAddress = device.address
-            model.connectSelected()
-        }
-        .contextMenu {
-            Button("连接") {
-                model.selectedDeviceAddress = device.address
-                model.connectSelected()
-            }
-            Button("编辑") {
-                deviceEditor = DeviceEditorContext(mode: .edit(device))
-            }
-            moveBluetoothMenu(device)
-            Divider()
-            Button("删除", role: .destructive) {
-                deleteConfirmation = UnifiedDeleteConfirmation(device: device)
-            }
+        .sidebarListRow()
+
+        if allowsDragging {
+            row
+                .onDrag {
+                    let itemID = UnifiedDeviceSelection.bluetooth(device.address)
+                    draggedDeviceSelection = itemID
+                    draggedGroupID = nil
+                    return NSItemProvider(object: "device:\(device.address)" as NSString)
+                }
+                .onDrop(
+                    of: [UTType.text],
+                    delegate: UnifiedDeviceDropDelegate(
+                        draggedDevice: $draggedDeviceSelection,
+                        targetID: .bluetooth(device.address),
+                        dropTargetID: $deviceDropTargetID,
+                        move: { source, target in
+                            model.moveUnifiedDevice(
+                                source,
+                                toGroupID: groupID,
+                                before: target
+                            )
+                        }
+                    )
+                )
+                .tag(UnifiedDeviceSelection.bluetooth(device.address))
+                .onTapGesture {
+                    model.selectedDeviceAddress = device.address
+                    model.sidebarMode = .bluetooth
+                }
+                .onTapGesture(count: 2) {
+                    model.selectedDeviceAddress = device.address
+                    model.connectSelected()
+                }
+                .contextMenu {
+                    bluetoothContextMenu(device)
+                }
+        } else {
+            row
+                .onTapGesture {
+                    model.selectedDeviceAddress = device.address
+                    model.sidebarMode = .bluetooth
+                }
+                .onTapGesture(count: 2) {
+                    model.selectedDeviceAddress = device.address
+                    model.connectSelected()
+                }
+                .contextMenu {
+                    bluetoothContextMenu(device)
+                }
         }
     }
 
-    private func unifiedSSHRow(_ host: SSHHostRecord) -> some View {
+    @ViewBuilder
+    private func bluetoothContextMenu(_ device: DeviceRecord) -> some View {
+        Button("连接") {
+            model.selectedDeviceAddress = device.address
+            model.connectSelected()
+        }
+        Button("编辑") {
+            deviceEditor = DeviceEditorContext(mode: .edit(device))
+        }
+        moveBluetoothMenu(device)
+        Divider()
+        Button("删除", role: .destructive) {
+            deleteConfirmation = UnifiedDeleteConfirmation(device: device)
+        }
+    }
+
+    @ViewBuilder
+    private func unifiedSSHRow(
+        _ host: SSHHostRecord,
+        inGroupID groupID: String?
+    ) -> some View {
         UnifiedDeviceRow(
             title: host.name,
             detail: "\(host.username)@\(host.host):\(host.port)",
@@ -307,9 +438,33 @@ struct UnifiedDeviceSidebarContent: View {
             isFavorite: host.isFavorite,
             isEnabled: host.isEnabled,
             state: sshConnectionState(for: host),
+            isSelected: selection == .ssh(host.id),
+            isDropTarget: deviceDropTargetID == .ssh(host.id),
             toggleFavorite: {
                 sshManager.toggleFavorite(id: host.id)
             }
+        )
+        .sidebarListRow()
+        .onDrag {
+            let itemID = UnifiedDeviceSelection.ssh(host.id)
+            draggedDeviceSelection = itemID
+            draggedGroupID = nil
+            return NSItemProvider(object: "device:\(host.id.uuidString)" as NSString)
+        }
+        .onDrop(
+            of: [UTType.text],
+            delegate: UnifiedDeviceDropDelegate(
+                draggedDevice: $draggedDeviceSelection,
+                targetID: .ssh(host.id),
+                dropTargetID: $deviceDropTargetID,
+                move: { source, target in
+                    model.moveUnifiedDevice(
+                        source,
+                        toGroupID: groupID,
+                        before: target
+                    )
+                }
+            )
         )
         .tag(UnifiedDeviceSelection.ssh(host.id))
         .onTapGesture {
@@ -320,26 +475,31 @@ struct UnifiedDeviceSidebarContent: View {
             model.requestSSHConnection(to: host)
         }
         .contextMenu {
-            Button("连接") {
-                model.requestSSHConnection(to: host)
-            }
-            Button("新建独立会话") {
-                model.requestSSHConnection(to: host, forceNewSession: true)
-            }
-            Button("编辑") {
-                sshEditor = SSHHostEditorContext(mode: .edit(host))
-            }
-            Button(host.isFavorite ? "取消收藏" : "收藏") {
-                sshManager.toggleFavorite(id: host.id)
-            }
-            Button(host.isEnabled ? "停用" : "启用") {
-                sshManager.setEnabled(id: host.id, isEnabled: !host.isEnabled)
-            }
-            moveSSHMenu(host)
-            Divider()
-            Button("删除", role: .destructive) {
-                deleteConfirmation = UnifiedDeleteConfirmation(host: host)
-            }
+            sshContextMenu(host)
+        }
+    }
+
+    @ViewBuilder
+    private func sshContextMenu(_ host: SSHHostRecord) -> some View {
+        Button("连接") {
+            model.requestSSHConnection(to: host)
+        }
+        Button("新建独立会话") {
+            model.requestSSHConnection(to: host, forceNewSession: true)
+        }
+        Button("编辑") {
+            sshEditor = SSHHostEditorContext(mode: .edit(host))
+        }
+        Button(host.isFavorite ? "取消收藏" : "收藏") {
+            sshManager.toggleFavorite(id: host.id)
+        }
+        Button(host.isEnabled ? "停用" : "启用") {
+            sshManager.setEnabled(id: host.id, isEnabled: !host.isEnabled)
+        }
+        moveSSHMenu(host)
+        Divider()
+        Button("删除", role: .destructive) {
+            deleteConfirmation = UnifiedDeleteConfirmation(host: host)
         }
     }
 
@@ -375,7 +535,10 @@ struct UnifiedDeviceSidebarContent: View {
     private func moveSSHMenu(_ host: SSHHostRecord) -> some View {
         Menu("移动到分组") {
             Button {
-                model.moveSSHHostToUnifiedGroup(hostID: host.id, groupID: nil)
+                model.moveSSHHostToUnifiedGroup(
+                    hostID: host.id,
+                    groupID: nil
+                )
             } label: {
                 Label("未分组", systemImage: host.groupID == nil ? "checkmark" : "tray")
             }
@@ -396,40 +559,6 @@ struct UnifiedDeviceSidebarContent: View {
                 }
             }
         }
-    }
-
-    private func unifiedGroupHeader(_ group: UnifiedDeviceGroup) -> some View {
-        UnifiedGroupHeader(
-            group: group,
-            deviceCount: items(in: group).count,
-            isDragging: draggedGroupID == group.id,
-            isDropTarget: dropTargetGroupID == group.id,
-            toggle: {
-                model.setUnifiedGroupExpanded(
-                    id: group.id,
-                    isExpanded: !group.isExpanded
-                )
-            },
-            rename: {
-                groupEditor = UnifiedGroupEditorContext(mode: .rename(group))
-            },
-            delete: {
-                deleteConfirmation = UnifiedDeleteConfirmation(group: group)
-            }
-        )
-        .onDrag {
-            draggedGroupID = group.id
-            return NSItemProvider(object: group.id as NSString)
-        }
-        .onDrop(
-            of: [UTType.text],
-            delegate: UnifiedGroupDropDelegate(
-                targetID: group.id,
-                draggedGroupID: $draggedGroupID,
-                dropTargetGroupID: $dropTargetGroupID,
-                move: model.moveUnifiedGroup
-            )
-        )
     }
 
     private func bluetoothState(for device: DeviceRecord) -> TerminalConnectionState {
@@ -500,119 +629,246 @@ struct UnifiedDeviceSidebarContent: View {
     }
 }
 
-private enum UnifiedProtocolKind {
-    case bluetooth
-    case ssh
-    case telnet
+private struct SidebarStaticSectionHeader: View {
+    let title: String
+    let systemImage: String
+    var systemImageTint: Color = PortixColors.textSecondary
+    let count: Int
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: systemImage)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(systemImageTint)
+                .frame(width: 14)
+            Text(title)
+                .font(PortixTypography.sectionHeader)
+                .foregroundStyle(PortixColors.textSecondary)
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            Text("\(count)")
+                .font(PortixTypography.monospacedCounter)
+                .foregroundStyle(PortixColors.textSecondary)
+        }
+        .padding(.horizontal, 6)
+        .frame(height: 24)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct SidebarEmptyRow: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(PortixTypography.caption)
+            .foregroundStyle(PortixColors.textSecondary)
+            .padding(.horizontal, 34)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct SidebarFooterButton: View {
+    let title: String
+    let systemImage: String
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: PortixSpacing.x2) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 13, weight: .medium))
+                    .frame(width: 14)
+                Text(title)
+                    .font(PortixTypography.search)
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(
+                isHovered ? PortixColors.textPrimary : PortixColors.textSecondary
+            )
+            .padding(.horizontal, PortixSpacing.x1 + 2)
+            .frame(maxWidth: .infinity)
+            .frame(height: 30)
+            .background(
+                isHovered ? PortixColors.textPrimary.opacity(0.055) : Color.clear,
+                in: RoundedRectangle(
+                    cornerRadius: PortixRadius.control,
+                    style: .continuous
+                )
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .help("新建设备分组")
+        .accessibilityLabel(title)
+    }
 }
 
 private struct UnifiedDeviceRow: View {
     let title: String
     let detail: String
     let note: String
-    let protocolKind: UnifiedProtocolKind
+    let protocolKind: PortixProtocolKind
     let isFavorite: Bool
     let isEnabled: Bool
     let state: TerminalConnectionState
+    let isSelected: Bool
+    let isDropTarget: Bool
     let toggleFavorite: () -> Void
 
+    @State private var isHovered = false
+
     var body: some View {
-        HStack(spacing: BCSpace.x2) {
-            ZStack(alignment: .bottomTrailing) {
-                Image(systemName: "desktopcomputer")
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(stateColor)
-                    .frame(width: 24, height: 24)
-                protocolBadge
-                    .offset(x: 4, y: 3)
-            }
+        HStack(spacing: PortixSpacing.x2) {
+            ConnectionStateIcon(state: state, isEnabled: isEnabled)
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
-                    .font(BCFont.primaryMedium)
-                    .foregroundStyle(BCColor.primaryText)
+                    .font(PortixTypography.primaryMedium)
+                    .foregroundStyle(PortixColors.textPrimary)
                     .lineLimit(1)
-                Text(detail)
-                    .font(BCFont.monospacedMetadata)
-                    .foregroundStyle(BCColor.secondaryText)
+
+                Text(secondaryLine)
+                    .font(PortixTypography.monospacedMetadata)
+                    .foregroundStyle(PortixColors.textSecondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                if !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Text(note)
-                        .font(BCFont.caption)
-                        .foregroundStyle(BCColor.tertiaryText)
-                        .lineLimit(1)
-                }
             }
 
-            Spacer(minLength: BCSpace.x1)
+            Spacer(minLength: PortixSpacing.x1)
+
+            PortixProtocolBadge(kind: protocolKind)
 
             Button(action: toggleFavorite) {
                 Image(systemName: isFavorite ? "star.fill" : "star")
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(isFavorite ? Color.yellow : BCColor.secondaryText)
+                    .foregroundStyle(
+                        isFavorite ? PortixColors.warning : PortixColors.textSecondary
+                    )
                     .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help(isFavorite ? "取消收藏" : "收藏")
+            .accessibilityLabel(isFavorite ? "取消收藏" : "收藏")
         }
-        .frame(minHeight: note.isEmpty ? 42 : 52)
+        .padding(.horizontal, 10)
+        .frame(maxWidth: .infinity)
+        .frame(height: PortixMetrics.deviceRowHeight)
+        .background {
+            RoundedRectangle(
+                cornerRadius: PortixRadius.control,
+                style: .continuous
+            )
+            .fill(rowBackground)
+        }
+        .overlay {
+            RoundedRectangle(
+                cornerRadius: PortixRadius.control,
+                style: .continuous
+            )
+            .strokeBorder(
+                isDropTarget
+                    ? PortixColors.accentForeground
+                    : (isSelected ? PortixColors.accentForeground.opacity(0.5) : Color.clear),
+                lineWidth: isDropTarget ? 1.5 : 1
+            )
+        }
+        .padding(.horizontal, PortixSpacing.x3)
         .opacity(isEnabled ? 1 : 0.58)
         .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
+        .help(helpText)
     }
 
-    private var protocolBadge: some View {
-        Group {
-            switch protocolKind {
-            case .bluetooth:
-                Image(systemName: "wave.3.right")
-                    .font(.system(size: 7, weight: .bold))
-                    .foregroundStyle(Color.accentColor)
-            case .ssh:
-                Text("SSH")
-                    .font(.system(size: 6.5, weight: .bold, design: .rounded))
-                    .foregroundStyle(Color.green)
-            case .telnet:
-                Text("TELNET")
-                    .font(.system(size: 5.3, weight: .bold, design: .rounded))
-                    .foregroundStyle(Color.blue)
-            }
-        }
-        .frame(width: 18, height: 11)
-        .background(protocolColor.opacity(0.13), in: RoundedRectangle(cornerRadius: 3))
-        .overlay {
-            RoundedRectangle(cornerRadius: 3)
-                .strokeBorder(protocolColor.opacity(0.24), lineWidth: 0.5)
-        }
+    private var secondaryLine: String {
+        let trimmedNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedNote.isEmpty else { return detail }
+        return "\(detail) · \(trimmedNote)"
     }
 
-    private var protocolColor: Color {
-        switch protocolKind {
-        case .bluetooth:
-            return .accentColor
-        case .ssh:
-            return .green
-        case .telnet:
-            return .blue
-        }
+    private var helpText: String {
+        let trimmedNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedNote.isEmpty else { return detail }
+        return "\(detail)\n\(trimmedNote)"
     }
 
-    private var stateColor: Color {
+    private var rowBackground: Color {
+        if isDropTarget {
+            return PortixColors.activeBackground
+        }
+        if isSelected {
+            return PortixColors.surface
+        }
+        if isHovered {
+            return PortixColors.textPrimary.opacity(0.05)
+        }
+        return .clear
+    }
+}
+
+private struct ConnectionStateIcon: View {
+    let state: TerminalConnectionState
+    let isEnabled: Bool
+
+    var body: some View {
+        Image(systemName: symbolName)
+            .font(.system(size: symbolSize, weight: .semibold))
+            .symbolRenderingMode(.monochrome)
+            .foregroundStyle(color)
+            .frame(width: 14, height: 18)
+            .accessibilityLabel(accessibilityText)
+            .help(accessibilityText)
+    }
+
+    private var symbolName: String {
+        guard isEnabled else { return "minus.circle.fill" }
         switch state {
-        case .connected:
-            return .green
-        case .connecting, .disconnecting:
-            return .orange
-        case .failed:
-            return .red
-        case .disconnected:
-            return BCColor.secondaryText
+        case .disconnected: return "circle.fill"
+        case .connecting: return "ellipsis.circle.fill"
+        case .connected: return "checkmark.circle.fill"
+        case .disconnecting: return "arrow.triangle.2.circlepath"
+        case .failed: return "exclamationmark.triangle.fill"
+        }
+    }
+
+    private var symbolSize: CGFloat {
+        guard isEnabled else { return 11 }
+        if case .disconnected = state {
+            return 7
+        }
+        return 12
+    }
+
+    private var color: Color {
+        guard isEnabled else { return PortixColors.textSecondary }
+        switch state {
+        case .disconnected: return PortixColors.textSecondary
+        case .connecting, .disconnecting: return PortixColors.warning
+        case .connected: return PortixColors.success
+        case .failed: return PortixColors.error
+        }
+    }
+
+    private var accessibilityText: String {
+        guard isEnabled else { return "已停用" }
+        switch state {
+        case .disconnected: return "未连接"
+        case .connecting: return "正在连接"
+        case .connected: return "已连接"
+        case .disconnecting: return "正在断开"
+        case .failed: return "连接失败"
         }
     }
 }
 
 private struct UnifiedGroupHeader: View {
     let group: UnifiedDeviceGroup
+    let isExpanded: Bool
     let deviceCount: Int
     let isDragging: Bool
     let isDropTarget: Bool
@@ -621,28 +877,49 @@ private struct UnifiedGroupHeader: View {
     let delete: () -> Void
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             Button(action: toggle) {
-                Image(systemName: group.isExpanded ? "chevron.down" : "chevron.right")
-                    .font(.system(size: 9, weight: .semibold))
-                    .frame(width: 14, height: 18)
+                Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(PortixColors.textSecondary)
+                    .frame(width: 20, height: 20)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            Label(group.name, systemImage: "folder")
-                .font(BCFont.sectionHeader)
+            .accessibilityLabel(isExpanded ? "折叠 \(group.name)" : "展开 \(group.name)")
+
+            Text(group.name)
+                .font(PortixTypography.sectionHeader)
+                .foregroundStyle(PortixColors.textSecondary)
                 .lineLimit(1)
-            Spacer()
+
+            Spacer(minLength: 4)
+
             Text("\(deviceCount)")
-                .font(.system(size: 11, weight: .regular, design: .monospaced))
+                .font(PortixTypography.monospacedCounter)
+                .foregroundStyle(PortixColors.textSecondary)
         }
-        .foregroundStyle(BCColor.secondaryText)
         .padding(.horizontal, 4)
-        .padding(.vertical, 2)
+        .frame(height: 24)
         .background(
-            isDropTarget ? Color.accentColor.opacity(0.14) : Color.clear,
-            in: RoundedRectangle(cornerRadius: BCRadius.control)
+            isDropTarget ? PortixColors.activeBackground : Color.clear,
+            in: RoundedRectangle(
+                cornerRadius: PortixRadius.control,
+                style: .continuous
+            )
         )
+        .overlay {
+            RoundedRectangle(
+                cornerRadius: PortixRadius.control,
+                style: .continuous
+            )
+            .strokeBorder(
+                isDropTarget ? PortixColors.accentForeground : Color.clear,
+                lineWidth: 1
+            )
+        }
         .opacity(isDragging ? 0.55 : 1)
+        .contentShape(Rectangle())
         .contextMenu {
             Button("重命名分组") {
                 rename()
@@ -681,6 +958,39 @@ private struct UnifiedGroupDropDelegate: DropDelegate {
         }
         draggedGroupID = nil
         dropTargetGroupID = nil
+        return true
+    }
+}
+
+private struct UnifiedDeviceDropDelegate: DropDelegate {
+    @Binding var draggedDevice: UnifiedDeviceSelection?
+    let targetID: UnifiedDeviceSelection
+    @Binding var dropTargetID: UnifiedDeviceSelection?
+    let move: (UnifiedDeviceSelection, UnifiedDeviceSelection) -> Void
+
+    func dropEntered(info: DropInfo) {
+        guard let draggedDevice, draggedDevice != targetID else { return }
+        dropTargetID = targetID
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        guard draggedDevice != nil else { return nil }
+        return DropProposal(operation: .move)
+    }
+
+    func dropExited(info: DropInfo) {
+        if dropTargetID == targetID {
+            dropTargetID = nil
+        }
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        guard let draggedDevice else { return false }
+        if draggedDevice != targetID {
+            move(draggedDevice, targetID)
+        }
+        self.draggedDevice = nil
+        dropTargetID = nil
         return true
     }
 }
@@ -803,5 +1113,14 @@ private struct UnifiedGroupEditorView: View {
             }
         }
         dismiss()
+    }
+}
+
+private extension View {
+    func sidebarListRow() -> some View {
+        frame(maxWidth: .infinity, alignment: .leading)
+            .listRowInsets(EdgeInsets())
+            .listRowSeparator(.hidden)
+            .listRowBackground(PortixColors.chrome)
     }
 }

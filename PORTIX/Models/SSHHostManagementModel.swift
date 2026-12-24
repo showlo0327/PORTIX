@@ -303,6 +303,34 @@ final class SSHHostManagementModel: ObservableObject {
         }
     }
 
+    /// Applies the unified sidebar's persisted order without changing the
+    /// database schema. Bluetooth devices use the same numeric ranks in their
+    /// own table, so both protocols can participate in one visual ordering.
+    func updateUnifiedHostOrder(
+        _ ordered: [(id: UUID, groupID: UUID?, sortOrder: Int)]
+    ) -> Bool {
+        do {
+            for item in ordered {
+                try database.updateSSHHostGroup(id: item.id, groupID: item.groupID)
+                try database.updateSSHHostSortOrder(id: item.id, sortOrder: item.sortOrder)
+            }
+            for item in ordered {
+                guard let index = hosts.firstIndex(where: { $0.id == item.id }) else {
+                    continue
+                }
+                hosts[index].groupID = item.groupID
+                hosts[index].sortOrder = item.sortOrder
+                hosts[index].updatedAt = Date()
+            }
+            sortHosts()
+            errorMessage = nil
+            return true
+        } catch {
+            errorMessage = Self.userMessage(for: error)
+            return false
+        }
+    }
+
     func hosts(in groupID: UUID?, excludingFavorites: Bool = false) -> [SSHHostRecord] {
         hosts.filter {
             $0.groupID == groupID && (!excludingFavorites || !$0.isFavorite)

@@ -36,6 +36,7 @@ xcrun swiftc \
   "$ROOT_DIR/PORTIX/Sessions/TerminalEmulator.swift" \
   "$ROOT_DIR/PORTIX/UI/PortixTheme.swift" \
   "$ROOT_DIR/PORTIX/UI/TerminalTheme.swift" \
+  "$ROOT_DIR/PORTIX/UI/SidebarSupport.swift" \
   "$ROOT_DIR/PORTIX/UI/TerminalTextView.swift" \
   "$ROOT_DIR/Tests/SmokeTests.swift" \
   -o "$BUILD_DIR/portix-smoke"

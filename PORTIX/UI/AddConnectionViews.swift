@@ -1,6 +1,6 @@
 import SwiftUI
 
-struct AddConnectionToolbarButton: View {
+struct AddConnectionButton: View {
     @EnvironmentObject private var model: AppModel
     @State private var showsPopover = false
     @State private var pendingAction: PendingAction?
@@ -11,9 +11,10 @@ struct AddConnectionToolbarButton: View {
     }
 
     var body: some View {
-        PortixToolbarButton(
-            systemImage: "plus",
+        PortixPrimaryButton(
             title: "添加连接",
+            systemImage: "plus",
+            isFullWidth: true,
             help: "添加连接"
         ) {
             showsPopover.toggle()
@@ -80,13 +81,13 @@ private struct AddConnectionPopover: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("添加连接")
-                .font(BCFont.status)
-                .foregroundStyle(BCColor.secondaryText)
-                .padding(.horizontal, BCSpace.x3)
-                .padding(.top, BCSpace.x3)
-                .padding(.bottom, BCSpace.x2)
+                .font(PortixTypography.sectionHeader)
+                .foregroundStyle(PortixColors.textSecondary)
+                .padding(.horizontal, PortixSpacing.x3)
+                .padding(.top, PortixSpacing.x3)
+                .padding(.bottom, PortixSpacing.x2)
 
-            Divider()
+            PortixDivider()
 
             AddConnectionRow(
                 systemImage: "wave.3.right.circle.fill",
@@ -98,11 +99,11 @@ private struct AddConnectionPopover: View {
             AddConnectionRow(
                 systemImage: "network",
                 title: "添加网络设备",
-                description: "添加 SSH 或 Telnet 主机",
+                description: "添加 SSH 网络主机",
                 action: connectRemote
             )
         }
-        .padding(.bottom, BCSpace.x1)
+        .padding(.bottom, PortixSpacing.x1)
         .frame(width: 320)
     }
 }
@@ -116,34 +117,44 @@ private struct AddConnectionRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: BCSpace.x3) {
+            HStack(spacing: PortixSpacing.x3) {
                 Image(systemName: systemImage)
-                    .font(.system(size: 16, weight: .medium))
-                    .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(Color.accentColor)
-                    .frame(width: 24, height: 24)
+                    .font(.system(size: PortixIconSize.action, weight: .medium))
+                    .symbolRenderingMode(.monochrome)
+                    .foregroundStyle(PortixColors.accentForeground)
+                    .frame(width: 30, height: 30)
+                    .background(
+                        PortixColors.activeBackground,
+                        in: RoundedRectangle(
+                            cornerRadius: PortixRadius.control,
+                            style: .continuous
+                        )
+                    )
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
-                        .font(BCFont.primaryMedium)
-                        .foregroundStyle(BCColor.primaryText)
+                        .font(PortixTypography.primaryMedium)
+                        .foregroundStyle(PortixColors.textPrimary)
                     Text(description)
-                        .font(BCFont.caption)
-                        .foregroundStyle(BCColor.secondaryText)
+                        .font(PortixTypography.caption)
+                        .foregroundStyle(PortixColors.textSecondary)
                 }
 
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, BCSpace.x3)
-            .padding(.vertical, BCSpace.x2)
+            .padding(.horizontal, PortixSpacing.x2)
+            .padding(.vertical, PortixSpacing.x2)
             .background(
-                isHovered ? BCColor.subtleHover : Color.clear,
-                in: RoundedRectangle(cornerRadius: BCRadius.control)
+                isHovered ? PortixColors.textPrimary.opacity(0.06) : Color.clear,
+                in: RoundedRectangle(
+                    cornerRadius: PortixRadius.control,
+                    style: .continuous
+                )
             )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, BCSpace.x1)
+        .padding(.horizontal, PortixSpacing.x1)
         .onHover { isHovered = $0 }
     }
 }

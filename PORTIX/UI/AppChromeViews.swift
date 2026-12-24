@@ -63,9 +63,6 @@ struct AppTopBar: View {
 
             Spacer(minLength: PortixSpacing.x2)
 
-            AddConnectionToolbarButton()
-                .environmentObject(model)
-
             PortixToolbarButton(
                 systemImage: "gearshape",
                 title: "设置",

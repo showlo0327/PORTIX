@@ -20,6 +20,7 @@ struct PORTIXSmokeTests {
         try testDatabaseMigrationInfrastructure(root: root)
         try testSSHHostPersistence(root: root)
         try testSSHHostManagement(root: root)
+        testSidebarSearchAndOrdering()
         try testSSHHostKeyTrustStore(root: root)
         try testVaultPersistence(root: root)
         try testLogFolderStore(root: root)
@@ -63,6 +64,23 @@ struct PORTIXSmokeTests {
         precondition(restored.isFavorite)
         precondition(restored.notes == "核心机房 Console")
         precondition(restored.lastConnectedAt != nil)
+
+        let reorderedDevice = try database.addDevice(
+            name: "排序测试设备",
+            address: "10:20:30:40:50:60",
+            groupID: core.id
+        )
+        try database.moveDevice(
+            address: reorderedDevice.address,
+            toGroup: core.id,
+            before: device.address
+        )
+        let orderedDevices = try database.loadDevices()
+        precondition(
+            orderedDevices.map(\.address) == [reorderedDevice.address, device.address],
+            "蓝牙设备拖动必须写回既有的 sort_order"
+        )
+        try database.deleteDevice(address: reorderedDevice.address)
 
         try database.deleteGroup(id: core.id)
         let moved = try XCTUnwrap(database.loadDevices().first)
@@ -1051,6 +1069,14 @@ struct PORTIXSmokeTests {
         precondition(manager.hosts(in: coreGroup.id).count == 2)
         precondition(manager.hosts(in: coreGroup.id, excludingFavorites: true).count == 1)
         precondition(manager.hosts(in: nil).isEmpty)
+        precondition(manager.updateUnifiedHostOrder([
+            (id: secondHost.id, groupID: coreGroup.id, sortOrder: 0),
+            (id: firstHost.id, groupID: coreGroup.id, sortOrder: 1)
+        ]))
+        precondition(
+            manager.hosts(in: coreGroup.id).map(\.id) == [secondHost.id, firstHost.id],
+            "统一侧栏的排序名次必须写回 SSH 的既有 sort_order 字段"
+        )
 
         precondition(manager.renameGroup(id: coreGroup.id, name: "核心机房"))
         manager.setGroupExpanded(id: coreGroup.id, isExpanded: false)
@@ -1138,6 +1164,63 @@ struct PORTIXSmokeTests {
         precondition(isolatedManager.hosts.count == 1, "刷新失败不得清空既有 SSH 状态")
         let bluetoothAfterSSHFailure = try isolatedDatabase.loadDevices()
         precondition(bluetoothAfterSSHFailure.map(\.address) == [bluetoothDevice.address])
+    }
+
+    private static func testSidebarSearchAndOrdering() {
+        let now = Date()
+        let bluetooth = DeviceRecord(
+            address: "AA:BB:CC:DD:EE:FF",
+            name: "WF610Pro 网关",
+            groupID: nil,
+            isFavorite: false,
+            lastConnectedAt: nil,
+            notes: "车间 A 串口",
+            sortOrder: 1,
+            createdAt: now
+        )
+        let host = SSHHostRecord(
+            id: UUID(),
+            name: "Core Gateway",
+            host: "192.168.1.20",
+            port: 2222,
+            username: "NetOps",
+            groupID: nil,
+            notes: "生产核心入口",
+            sortOrder: 0,
+            isFavorite: true,
+            isEnabled: true,
+            createdAt: now,
+            updatedAt: now,
+            lastConnectedAt: nil
+        )
+
+        precondition(SidebarSearch.matches(query: "wf610", device: bluetooth))
+        precondition(SidebarSearch.matches(query: "aa:bb:cc", device: bluetooth))
+        precondition(SidebarSearch.matches(query: "车间", device: bluetooth))
+        precondition(SidebarSearch.matches(query: "core gateway", host: host))
+        precondition(SidebarSearch.matches(query: "192.168.1.20", host: host))
+        precondition(SidebarSearch.matches(query: "2222", host: host))
+        precondition(SidebarSearch.matches(query: "NETOPS", host: host))
+        precondition(SidebarSearch.matches(query: "生产 核心", host: host))
+        precondition(SidebarSearch.matches(query: "CORE netops", host: host))
+        precondition(SidebarSearch.matches(query: "  ", device: bluetooth))
+        precondition(!SidebarSearch.matches(query: "missing", host: host))
+
+        let first = UnifiedSidebarItem.bluetooth(bluetooth)
+        let second = UnifiedSidebarItem.ssh(host)
+        precondition(UnifiedSidebarOrder.sorted([first, second]).map(\.id) == [second.id, first.id])
+        precondition(
+            UnifiedSidebarOrder.moving(second, in: [second, first], before: first.id).map(\.id)
+                == [second.id, first.id]
+        )
+        precondition(
+            UnifiedSidebarOrder.moving(first, in: [second, first], before: nil).map(\.id)
+                == [second.id, first.id]
+        )
+        precondition(
+            UnifiedSidebarOrder.moving(first, in: [second, first], before: second.id).map(\.id)
+                == [first.id, second.id]
+        )
     }
 
     private static func testSSHHostKeyTrustStore(root: URL) throws {

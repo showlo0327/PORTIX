@@ -61,6 +61,7 @@ struct PortixPrimaryButton: View {
     let title: String
     var systemImage: String = "plus"
     var isDisabled: Bool = false
+    var isFullWidth: Bool = false
     var help: String?
     let action: () -> Void
 
@@ -76,6 +77,7 @@ struct PortixPrimaryButton: View {
                     .font(PortixTypography.primaryButton)
                     .lineLimit(1)
             }
+            .frame(maxWidth: isFullWidth ? .infinity : nil)
             .frame(height: PortixMetrics.primaryButtonHeight)
         }
         .buttonStyle(
@@ -406,6 +408,21 @@ struct PortixSearchField: View {
             .foregroundStyle(PortixColors.textPrimary)
             .focused($isFocused)
             .onSubmit(onSubmit)
+
+            if !text.isEmpty {
+                Button {
+                    text = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 13, weight: .regular))
+                        .symbolRenderingMode(.monochrome)
+                        .foregroundStyle(PortixColors.textSecondary)
+                        .frame(width: 20, height: 20)
+                }
+                .buttonStyle(.plain)
+                .help("清除搜索")
+                .accessibilityLabel("清除搜索")
+            }
         }
         .padding(.horizontal, 10)
         .frame(height: PortixMetrics.searchFieldHeight)
