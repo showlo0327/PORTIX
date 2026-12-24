@@ -7,6 +7,7 @@ struct ContentView: View {
     @State private var sidebarWidth = PortixMetrics.sidebarDefaultWidth
     @State private var terminalViewportMetrics: TerminalViewportMetrics?
     @State private var isAddConnectionMenuPresented = false
+    @State private var isMoreMenuPresented = false
 
     private let sidebarWidthRange = PortixMetrics.sidebarMinWidth...PortixMetrics.sidebarMaxWidth
 
@@ -14,15 +15,18 @@ struct ContentView: View {
         ZStack(alignment: .topLeading) {
             shellContent
 
-            if isAddConnectionMenuPresented && isSidebarVisible {
+            if (isAddConnectionMenuPresented && isSidebarVisible) || isMoreMenuPresented {
                 Color.black.opacity(0.001)
                     .contentShape(Rectangle())
                     .onTapGesture {
                         isAddConnectionMenuPresented = false
+                        isMoreMenuPresented = false
                     }
                     .zIndex(50)
                     .accessibilityHidden(true)
+            }
 
+            if isAddConnectionMenuPresented && isSidebarVisible {
                 AddConnectionMenu(
                     connectBluetooth: connectBluetoothFromMenu,
                     connectRemote: connectRemoteFromMenu
@@ -31,6 +35,18 @@ struct ContentView: View {
                 .padding(.leading, PortixSpacing.x3)
                 .padding(.top, PortixMetrics.topBarHeight + 60)
                 .zIndex(51)
+            }
+
+            if isMoreMenuPresented {
+                AppMoreMenuContent(
+                    session: model.activeSession,
+                    dismiss: { isMoreMenuPresented = false }
+                )
+                .frame(width: 236)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.trailing, PortixMetrics.topBarHorizontalPadding)
+                .padding(.top, PortixMetrics.topBarHeight + 6)
+                .zIndex(52)
             }
         }
         .background(PortixColors.background)
@@ -72,6 +88,7 @@ struct ContentView: View {
         VStack(spacing: 0) {
             AppTopBar(
                 isSidebarVisible: isSidebarVisible,
+                moreMenuPresented: $isMoreMenuPresented,
                 toggleSidebar: toggleSidebar
             )
 
@@ -102,6 +119,7 @@ struct ContentView: View {
 
     private func toggleSidebar() {
         isAddConnectionMenuPresented = false
+        isMoreMenuPresented = false
         isSidebarVisible.toggle()
     }
 

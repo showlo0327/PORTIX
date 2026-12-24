@@ -44,6 +44,7 @@ struct AppTopBar: View {
     @EnvironmentObject private var themeStore: PortixThemeStore
 
     let isSidebarVisible: Bool
+    @Binding var moreMenuPresented: Bool
     let toggleSidebar: () -> Void
 
     var body: some View {
@@ -83,7 +84,14 @@ struct AppTopBar: View {
             }
 
             themeMenu
-            moreMenu
+            PortixToolbarButton(
+                systemImage: "ellipsis",
+                title: "更多",
+                isActive: moreMenuPresented,
+                help: "更多终端与日志操作"
+            ) {
+                moreMenuPresented.toggle()
+            }
         }
         .padding(.trailing, PortixMetrics.topBarHorizontalPadding)
         .frame(height: PortixMetrics.topBarHeight)
@@ -132,27 +140,6 @@ struct AppTopBar: View {
         }
     }
 
-    private var moreMenu: some View {
-        PortixMenuButton(
-            systemImage: "ellipsis",
-            title: "更多",
-            help: "更多会话日志操作"
-        ) {
-            Button {
-                model.refreshLogHistory()
-                model.isLogHistoryPresented = true
-            } label: {
-                Label("历史日志…", systemImage: "clock.arrow.circlepath")
-            }
-
-            Button {
-                model.isLogSettingsPresented = true
-            } label: {
-                Label("会话日志设置…", systemImage: "record.circle")
-            }
-        }
-    }
-
     private func themeOption(
         _ mode: PortixThemeMode,
         title: String,
@@ -182,6 +169,171 @@ struct AppTopBar: View {
         case .light: return "浅色"
         case .dark: return "深色"
         }
+    }
+}
+
+struct AppMoreMenuContent: View {
+    @EnvironmentObject private var model: AppModel
+    let session: TerminalSession?
+    let dismiss: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if let session {
+                AppMoreMenuSessionActions(
+                    session: session,
+                    dismiss: dismiss
+                )
+                PortixDivider()
+                    .padding(.vertical, 4)
+            }
+
+            AppMoreMenuRow(
+                title: "历史日志…",
+                systemImage: "clock.arrow.circlepath"
+            ) {
+                dismiss()
+                model.refreshLogHistory()
+                model.isLogHistoryPresented = true
+            }
+
+            AppMoreMenuRow(
+                title: "会话日志设置…",
+                systemImage: "record.circle"
+            ) {
+                dismiss()
+                model.isLogSettingsPresented = true
+            }
+        }
+        .padding(6)
+        .background(
+            PortixColors.surface,
+            in: RoundedRectangle(
+                cornerRadius: PortixRadius.popover,
+                style: .continuous
+            )
+        )
+        .overlay {
+            RoundedRectangle(
+                cornerRadius: PortixRadius.popover,
+                style: .continuous
+            )
+            .strokeBorder(PortixColors.elevatedBorder, lineWidth: 1)
+        }
+        .shadow(color: Color.black.opacity(0.24), radius: 18, x: 0, y: 8)
+    }
+}
+
+private struct AppMoreMenuSessionActions: View {
+    @ObservedObject var session: TerminalSession
+    let dismiss: () -> Void
+
+    var body: some View {
+        AppMoreMenuSectionTitle(title: "终端快捷键")
+
+        shortcutRow("Ctrl+C（0x03）", data: Data([0x03]))
+        shortcutRow("Ctrl+D（0x04）", data: Data([0x04]))
+        shortcutRow("Ctrl+Z（0x1A）", data: Data([0x1A]))
+        shortcutRow("ESC（0x1B）", data: Data([0x1B]))
+        shortcutRow("TAB（0x09）", data: Data([0x09]))
+
+        PortixDivider()
+            .padding(.vertical, 4)
+
+        AppMoreMenuSectionTitle(title: "滚动显示")
+
+        AppMoreMenuRow(
+            title: session.scrollState == .following
+                ? "自动跟随已开启"
+                : "回到底部并自动跟随",
+            systemImage: session.scrollState == .following
+                ? "checkmark"
+                : "arrow.down.to.line",
+            isSelected: session.scrollState == .following,
+            isDisabled: session.scrollState == .following
+        ) {
+            dismiss()
+            session.followLatest()
+        }
+
+        AppMoreMenuRow(
+            title: session.scrollState == .paused ? "恢复显示" : "暂停显示",
+            systemImage: session.scrollState == .paused ? "play.fill" : "pause.fill"
+        ) {
+            dismiss()
+            session.toggleScrollPause()
+        }
+    }
+
+    private func shortcutRow(_ title: String, data: Data) -> some View {
+        AppMoreMenuRow(
+            title: title,
+            systemImage: "keyboard",
+            isDisabled: !session.canSend
+        ) {
+            dismiss()
+            _ = session.sendTerminalInput(data)
+        }
+    }
+}
+
+private struct AppMoreMenuSectionTitle: View {
+    let title: String
+
+    var body: some View {
+        Text(title)
+            .font(PortixTypography.sectionHeader)
+            .foregroundStyle(PortixColors.textSecondary)
+            .padding(.horizontal, 8)
+            .frame(height: 24, alignment: .leading)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+private struct AppMoreMenuRow: View {
+    let title: String
+    let systemImage: String
+    var isSelected = false
+    var isDisabled = false
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: PortixSpacing.x2) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 12, weight: .medium))
+                    .frame(width: 16)
+                Text(title)
+                    .font(PortixTypography.toolbarButton)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(
+                isSelected
+                    ? PortixColors.accentForeground
+                    : PortixColors.textPrimary
+            )
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity)
+            .frame(height: 32)
+            .background(
+                isHovered && !isDisabled
+                    ? PortixColors.textPrimary.opacity(0.06)
+                    : Color.clear,
+                in: RoundedRectangle(
+                    cornerRadius: PortixRadius.toolbarButton,
+                    style: .continuous
+                )
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isDisabled)
+        .opacity(isDisabled && !isSelected ? 0.52 : 1)
+        .onHover { isHovered = $0 }
+        .accessibilityLabel(title)
     }
 }
 

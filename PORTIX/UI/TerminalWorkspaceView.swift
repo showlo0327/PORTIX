@@ -104,12 +104,6 @@ struct TerminalWorkspaceView: View {
                 session.clearTerminal()
             }
 
-            PortixDivider(axis: .vertical)
-                .frame(height: 16)
-
-            controlCharactersMenu
-            scrollControlMenu
-
             Spacer(minLength: PortixSpacing.x2)
 
             TerminalToolbarConnectionStatus(session: session)
@@ -266,66 +260,6 @@ struct TerminalWorkspaceView: View {
         .accessibilityElement(children: .combine)
     }
 
-    private var controlCharactersMenu: some View {
-        PortixMenuButton(
-            systemImage: "keyboard",
-            title: "快捷键",
-            isDisabled: !session.canSend,
-            help: "发送控制字符快捷键"
-        ) {
-            Button("Ctrl+C（0x03）") {
-                _ = session.sendTerminalInput(Data([0x03]))
-            }
-            Button("Ctrl+D（0x04）") {
-                _ = session.sendTerminalInput(Data([0x04]))
-            }
-            Button("Ctrl+Z（0x1A）") {
-                _ = session.sendTerminalInput(Data([0x1A]))
-            }
-            Divider()
-            Button("ESC（0x1B）") {
-                _ = session.sendTerminalInput(Data([0x1B]))
-            }
-            Button("TAB（0x09）") {
-                _ = session.sendTerminalInput(Data([0x09]))
-            }
-        }
-    }
-
-    private var scrollControlMenu: some View {
-        PortixMenuButton(
-            systemImage: scrollSymbol,
-            title: "自动跟随",
-            isActive: session.scrollState == .following,
-            help: scrollHelp
-        ) {
-            Button {
-                session.followLatest()
-            } label: {
-                Label(
-                    session.scrollState == .following
-                        ? "自动跟随已开启"
-                        : "回到底部并自动跟随",
-                    systemImage: session.scrollState == .following
-                        ? "checkmark"
-                        : "arrow.down.to.line"
-                )
-            }
-            .disabled(session.scrollState == .following)
-
-            Divider()
-
-            Button {
-                session.toggleScrollPause()
-            } label: {
-                Label(
-                    session.scrollState == .paused ? "恢复显示" : "暂停显示",
-                    systemImage: session.scrollState == .paused ? "play.fill" : "pause.fill"
-                )
-            }
-        }
-    }
-
     @ViewBuilder
     private var scrollStatusOverlay: some View {
         switch session.scrollState {
@@ -370,22 +304,6 @@ struct TerminalWorkspaceView: View {
                     .strokeBorder(PortixColors.elevatedBorder, lineWidth: 1)
             }
             .help("暂停只冻结显示位置；终端接收和日志仍继续。恢复后回到最新输出。")
-        }
-    }
-
-    private var scrollSymbol: String {
-        switch session.scrollState {
-        case .following: return "arrow.down.to.line"
-        case .detached: return "arrow.down.to.line.circle"
-        case .paused: return "pause.circle.fill"
-        }
-    }
-
-    private var scrollHelp: String {
-        switch session.scrollState {
-        case .following: return "自动跟随已开启"
-        case .detached: return "已离开底部，自动跟随暂停"
-        case .paused: return "显示已暂停，终端接收与日志继续"
         }
     }
 

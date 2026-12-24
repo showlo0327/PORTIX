@@ -392,74 +392,10 @@ struct SSHHostEditorView: View {
     }
 
     private func groupPicker(selection: Binding<UUID?>) -> some View {
-        let selectedName = selection.wrappedValue.flatMap { selectedID in
-            manager.groups.first(where: { $0.id == selectedID })?.name
-        } ?? "未分组"
-
-        return Menu {
-            Button {
-                selection.wrappedValue = nil
-            } label: {
-                Label(
-                    "未分组",
-                    systemImage: selection.wrappedValue == nil ? "checkmark" : "tray"
-                )
-            }
-
-            if !manager.groups.isEmpty {
-                Divider()
-                ForEach(manager.groups) { group in
-                    Button {
-                        selection.wrappedValue = group.id
-                    } label: {
-                        Label(
-                            group.name,
-                            systemImage: selection.wrappedValue == group.id
-                                ? "checkmark"
-                                : "folder"
-                        )
-                    }
-                }
-            }
-        } label: {
-            HStack(spacing: PortixSpacing.x2) {
-                Image(systemName: "folder")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(PortixColors.textSecondary)
-                Text(selectedName)
-                    .font(PortixTypography.primary)
-                    .foregroundStyle(PortixColors.textPrimary)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(PortixColors.textSecondary)
-            }
-            .padding(.horizontal, 10)
-            .frame(width: 388, alignment: .leading)
-            .frame(height: 36)
-            .background(
-                PortixColors.surface,
-                in: RoundedRectangle(
-                    cornerRadius: PortixRadius.control,
-                    style: .continuous
-                )
-            )
-            .overlay {
-                RoundedRectangle(
-                    cornerRadius: PortixRadius.control,
-                    style: .continuous
-                )
-                .strokeBorder(PortixColors.border, lineWidth: 1)
-            }
-            .contentShape(Rectangle())
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .tint(PortixColors.accentForeground)
-        .frame(maxWidth: .infinity)
-        .help("所属分组")
-        .accessibilityLabel("所属分组，当前为\(selectedName)")
+        PortixGroupDropdown(
+            selection: selection,
+            groups: manager.groups
+        )
     }
 
     private func notesEditor(text: Binding<String>) -> some View {
@@ -698,6 +634,153 @@ private struct RemoteOptionToggle: View {
         .buttonStyle(.plain)
         .accessibilityLabel(title)
         .accessibilityValue(isOn ? "已开启" : "已关闭")
+    }
+}
+
+private struct PortixGroupDropdown: View {
+    @Binding var selection: UUID?
+    let groups: [SSHHostGroupRecord]
+
+    @State private var isExpanded = false
+
+    var body: some View {
+        let selectedName = selection.flatMap { selectedID in
+            groups.first(where: { $0.id == selectedID })?.name
+        } ?? "未分组"
+
+        Button {
+            isExpanded.toggle()
+        } label: {
+            HStack(spacing: PortixSpacing.x2) {
+                Image(systemName: "folder")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(PortixColors.textSecondary)
+                Text(selectedName)
+                    .font(PortixTypography.primary)
+                    .foregroundStyle(PortixColors.textPrimary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(
+                        isExpanded
+                            ? PortixColors.accentForeground
+                            : PortixColors.textSecondary
+                    )
+            }
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity)
+            .frame(height: 36)
+            .background(
+                PortixColors.surface,
+                in: RoundedRectangle(
+                    cornerRadius: PortixRadius.control,
+                    style: .continuous
+                )
+            )
+            .overlay {
+                RoundedRectangle(
+                    cornerRadius: PortixRadius.control,
+                    style: .continuous
+                )
+                .strokeBorder(
+                    isExpanded ? PortixColors.accentForeground : PortixColors.border,
+                    lineWidth: 1
+                )
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity)
+        .overlay(alignment: .topLeading) {
+            if isExpanded {
+                groupOptions
+                    .offset(y: 40)
+            }
+        }
+        .zIndex(isExpanded ? 100 : 0)
+        .onExitCommand {
+            isExpanded = false
+        }
+        .help("所属分组")
+        .accessibilityLabel("所属分组，当前为\(selectedName)")
+    }
+
+    private var groupOptions: some View {
+        let rowCount = groups.count + 1
+        let contentHeight = min(CGFloat(rowCount) * 32 + 8, 200)
+
+        return ScrollView(.vertical, showsIndicators: rowCount > 6) {
+            VStack(spacing: 2) {
+                groupOption(title: "未分组", systemImage: "tray", id: nil)
+                ForEach(groups) { group in
+                    groupOption(
+                        title: group.name,
+                        systemImage: "folder",
+                        id: group.id
+                    )
+                }
+            }
+            .padding(4)
+        }
+        .frame(height: contentHeight)
+        .frame(maxWidth: .infinity)
+        .background(
+            PortixColors.surface,
+            in: RoundedRectangle(
+                cornerRadius: PortixRadius.popover,
+                style: .continuous
+            )
+        )
+        .overlay {
+            RoundedRectangle(
+                cornerRadius: PortixRadius.popover,
+                style: .continuous
+            )
+            .strokeBorder(PortixColors.elevatedBorder, lineWidth: 1)
+        }
+        .shadow(color: Color.black.opacity(0.24), radius: 16, x: 0, y: 7)
+    }
+
+    private func groupOption(
+        title: String,
+        systemImage: String,
+        id: UUID?
+    ) -> some View {
+        let isSelected = selection == id
+        return Button {
+            selection = id
+            isExpanded = false
+        } label: {
+            HStack(spacing: PortixSpacing.x2) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 12, weight: .medium))
+                    .frame(width: 16)
+                Text(title)
+                    .font(PortixTypography.primary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                if isSelected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 11, weight: .semibold))
+                }
+            }
+            .foregroundStyle(
+                isSelected ? PortixColors.accentForeground : PortixColors.textPrimary
+            )
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity)
+            .frame(height: 32)
+            .background(
+                isSelected ? PortixColors.activeBackground : Color.clear,
+                in: RoundedRectangle(
+                    cornerRadius: PortixRadius.toolbarButton,
+                    style: .continuous
+                )
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 
