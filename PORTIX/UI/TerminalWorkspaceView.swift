@@ -8,8 +8,6 @@ struct TerminalWorkspaceView: View {
     @State private var showsFind = false
     @State private var findText = ""
     @State private var findStatus = ""
-    @State private var isControlMenuHovered = false
-    @State private var isScrollMenuHovered = false
 
     init(session: TerminalSession) {
         self.session = session
@@ -18,62 +16,16 @@ struct TerminalWorkspaceView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            tabStrip
-            Divider()
-            contextBar
+            sessionTabBar
+            terminalToolbar
+
             if showsFind {
-                Divider()
                 findBar
             }
-            Divider()
-            ZStack(alignment: .bottomTrailing) {
-                Color(nsColor: TerminalTheme.workspaceBackground)
 
-                TerminalTextView(
-                    attributedText: terminal.display,
-                    selectedRange: terminal.selectedRange,
-                    cursor: terminal.cursorSnapshot,
-                    applicationCursorKeys: terminal.applicationCursorKeys,
-                    isCursorVisible: terminal.isCursorVisible,
-                    inputEnabled: session.connectionState.isConnected,
-                    inputConfiguration: .console,
-                    onInput: { data in
-                        _ = session.sendTerminalInput(data)
-                    },
-                    scrollState: $session.scrollState,
-                    scrollRevision: terminal.scrollRevision
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .overlay(alignment: .bottomTrailing) {
-                    scrollStatusOverlay
-                        .padding(BCSpace.x4)
-                }
-                .clipShape(
-                    RoundedRectangle(
-                        cornerRadius: BCRadius.canvas,
-                        style: .continuous
-                    )
-                )
-                .overlay {
-                    RoundedRectangle(
-                        cornerRadius: BCRadius.canvas,
-                        style: .continuous
-                    )
-                    .strokeBorder(
-                        Color(nsColor: TerminalTheme.canvasBorder),
-                        lineWidth: 1
-                    )
-                }
-                .padding(BCSpace.x3)
-
-                if terminal.display.length == 0 {
-                    connectionHintOverlay
-                        .allowsHitTesting(false)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            terminalCanvas
         }
-        .background(BCColor.window)
+        .background(PortixColors.canvas)
         .onChange(of: model.terminalFindRequestID) { _, _ in
             showsFind = true
         }
@@ -93,52 +45,14 @@ struct TerminalWorkspaceView: View {
         }
     }
 
-    @ViewBuilder
-    private var connectionHintOverlay: some View {
-        switch session.connectionState {
-        case .disconnected:
-            VStack(spacing: 6) {
-                Image(systemName: "cable.connector")
-                    .font(.system(size: 22, weight: .regular))
-                Text("未连接设备")
-                    .font(BCFont.primaryMedium)
-                Text("选择设备并连接后，可直接在终端画布中输入命令")
-                    .font(BCFont.caption)
-            }
-            .foregroundStyle(BCColor.secondaryText)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    private var sessionTabBar: some View {
+        ZStack(alignment: .bottom) {
+            PortixColors.background
 
-        case .resolvingSDP, .openingRFCOMM:
-            VStack(spacing: 8) {
-                ProgressView()
-                    .controlSize(.small)
-                Text(ConnectionPresentation(state: session.connectionState).title)
-                    .font(BCFont.status)
-                    .foregroundStyle(BCColor.secondaryText)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            PortixDivider()
 
-        case .failed:
-            VStack(spacing: 6) {
-                Image(systemName: "exclamationmark.triangle")
-                    .font(.system(size: 20, weight: .regular))
-                Text("连接失败")
-                    .font(BCFont.primaryMedium)
-                Text("可通过“连接”菜单重新连接，或关闭此标签页后重试")
-                    .font(BCFont.caption)
-            }
-            .foregroundStyle(BCColor.secondaryText)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-        case .connected, .disconnecting:
-            EmptyView()
-        }
-    }
-
-    private var tabStrip: some View {
-        HStack(spacing: BCSpace.x1) {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 2) {
+                HStack(alignment: .bottom, spacing: PortixSpacing.x1) {
                     ForEach(model.tabs) { tab in
                         TerminalTabChip(
                             session: tab,
@@ -148,26 +62,27 @@ struct TerminalWorkspaceView: View {
                         )
                     }
                 }
+                .padding(.horizontal, PortixSpacing.x3)
+                .frame(height: PortixMetrics.tabBarHeight, alignment: .bottom)
             }
-            Spacer(minLength: 0)
+            .frame(height: PortixMetrics.tabBarHeight)
         }
-        .padding(.horizontal, BCSpace.x2)
-        .frame(height: BCMetrics.tabBar)
-        .background(BCColor.window)
+        .frame(height: PortixMetrics.tabBarHeight)
+        .background(PortixColors.background)
     }
 
-    private var contextBar: some View {
-        HStack(spacing: BCSpace.x2) {
-            BCTextButton(
+    private var terminalToolbar: some View {
+        HStack(spacing: 6) {
+            PortixToolbarButton(
                 systemImage: "magnifyingglass",
                 title: "查找",
-                help: "查找（⌘F）",
-                isActive: showsFind
+                isActive: showsFind,
+                help: "查找（⌘F）"
             ) {
                 toggleFind()
             }
 
-            BCTextButton(
+            PortixToolbarButton(
                 systemImage: "doc.on.doc",
                 title: "复制全部",
                 help: "复制全部终端内容（⇧⌘C）"
@@ -175,41 +90,171 @@ struct TerminalWorkspaceView: View {
                 terminal.copyAllToPasteboard()
             }
 
-            BCTextButton(
-                systemImage: "eraser",
+            PortixToolbarButton(
+                systemImage: "trash",
                 title: "清屏",
                 help: "清屏（⌘K）"
             ) {
                 session.clearTerminal()
             }
 
-            Divider()
+            PortixDivider(axis: .vertical)
                 .frame(height: 16)
 
             controlCharactersMenu
             scrollControlMenu
 
-            Spacer(minLength: 0)
+            Spacer(minLength: PortixSpacing.x2)
+
+            TerminalToolbarSessionInfo(session: session)
+
+            SessionLogToolbarMenu(session: session)
+                .environmentObject(model)
         }
-        .padding(.horizontal, BCSpace.x2)
-        .frame(height: BCMetrics.contextBar)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(BCColor.control)
+        .padding(.horizontal, PortixSpacing.x3)
+        .frame(height: PortixMetrics.terminalToolbarHeight)
+        .frame(maxWidth: .infinity)
+        .background(PortixColors.canvas)
+        .overlay(alignment: .bottom) {
+            PortixDivider()
+        }
     }
 
-    private var closeConfirmationBinding: Binding<Bool> {
-        Binding(
-            get: { model.sessionPendingClose != nil },
-            set: { isPresented in
-                if !isPresented {
-                    model.cancelClosePendingTab()
+    private var terminalCanvas: some View {
+        ZStack(alignment: .bottomTrailing) {
+            Color(nsColor: TerminalTheme.background)
+
+            TerminalTextView(
+                attributedText: terminal.display,
+                selectedRange: terminal.selectedRange,
+                cursor: terminal.cursorSnapshot,
+                applicationCursorKeys: terminal.applicationCursorKeys,
+                isCursorVisible: terminal.isCursorVisible,
+                inputEnabled: session.connectionState.isConnected,
+                inputConfiguration: .console,
+                onInput: { data in
+                    _ = session.sendTerminalInput(data)
+                },
+                scrollState: $session.scrollState,
+                scrollRevision: terminal.scrollRevision
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay(alignment: .bottomTrailing) {
+                scrollStatusOverlay
+                    .padding(PortixSpacing.x4)
+            }
+
+            if terminal.display.length == 0 {
+                connectionHintOverlay
+                    .allowsHitTesting(false)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
+    }
+
+    @ViewBuilder
+    private var connectionHintOverlay: some View {
+        switch session.transportState {
+        case .disconnected:
+            disconnectedHint
+
+        case .connecting(let progress):
+            VStack(spacing: PortixSpacing.x2) {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(PortixColors.warning)
+                Text(progress.detail.title)
+                    .font(PortixTypography.primaryMedium)
+                    .foregroundStyle(PortixColors.textPrimary)
+                    .multilineTextAlignment(.center)
+                if let detail = progress.detail.detail, !detail.isEmpty {
+                    Text(detail)
+                        .font(PortixTypography.caption)
+                        .foregroundStyle(PortixColors.textSecondary)
+                        .multilineTextAlignment(.center)
                 }
             }
-        )
+            .padding(.horizontal, PortixSpacing.x6)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .accessibilityElement(children: .combine)
+
+        case .disconnecting:
+            VStack(spacing: PortixSpacing.x2) {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(PortixColors.warning)
+                Text("正在断开连接")
+                    .font(PortixTypography.primaryMedium)
+                    .foregroundStyle(PortixColors.textPrimary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .accessibilityElement(children: .combine)
+
+        case .failed(let failure):
+            VStack(spacing: 6) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 20, weight: .regular))
+                    .foregroundStyle(PortixColors.error)
+                Text("连接失败")
+                    .font(PortixTypography.primaryMedium)
+                    .foregroundStyle(PortixColors.textPrimary)
+                Text(failure.message)
+                    .font(PortixTypography.caption)
+                    .foregroundStyle(PortixColors.textSecondary)
+                    .multilineTextAlignment(.center)
+                Text("可通过“连接”菜单重新连接，或关闭此标签页后重试")
+                    .font(PortixTypography.caption)
+                    .foregroundStyle(PortixColors.textSecondary)
+                    .multilineTextAlignment(.center)
+            }
+            .padding(.horizontal, PortixSpacing.x6)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .accessibilityElement(children: .combine)
+
+        case .connected:
+            EmptyView()
+        }
+    }
+
+    private var disconnectedHint: some View {
+        let selectedName: String? = {
+            guard session.capabilities.kind == .bluetooth else { return nil }
+            return model.selectedPeer()?.name
+        }()
+
+        return VStack(spacing: 6) {
+            Image(systemName: "cable.connector")
+                .font(.system(size: 22, weight: .regular))
+                .foregroundStyle(PortixColors.textSecondary)
+            Text(selectedName == nil ? "未连接设备" : "尚未连接")
+                .font(PortixTypography.primaryMedium)
+                .foregroundStyle(PortixColors.textPrimary)
+            if let selectedName {
+                Text("已选择“\(selectedName)”，连接后可直接在终端画布中输入命令")
+                    .font(PortixTypography.caption)
+                    .foregroundStyle(PortixColors.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+            } else {
+                Text("选择设备并连接后，可直接在终端画布中输入命令")
+                    .font(PortixTypography.caption)
+                    .foregroundStyle(PortixColors.textSecondary)
+                    .multilineTextAlignment(.center)
+            }
+        }
+        .padding(.horizontal, PortixSpacing.x6)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .combine)
     }
 
     private var controlCharactersMenu: some View {
-        Menu {
+        PortixMenuButton(
+            systemImage: "keyboard",
+            title: "快捷键",
+            isDisabled: !session.canSend,
+            help: "发送控制字符快捷键"
+        ) {
             Button("Ctrl+C（0x03）") {
                 _ = session.sendTerminalInput(Data([0x03]))
             }
@@ -226,28 +271,16 @@ struct TerminalWorkspaceView: View {
             Button("TAB（0x09）") {
                 _ = session.sendTerminalInput(Data([0x09]))
             }
-        } label: {
-            BCToolbarTextLabel(
-                systemImage: "keyboard",
-                title: "快捷键",
-                isEnabled: session.canSend
-            )
-            .background(
-                isControlMenuHovered && session.canSend ? BCColor.subtleHover : Color.clear,
-                in: RoundedRectangle(cornerRadius: BCRadius.control)
-            )
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .disabled(!session.canSend)
-        .onHover { isControlMenuHovered = $0 }
-        .help("发送控制字符快捷键")
-        .accessibilityLabel("快捷键")
     }
 
     private var scrollControlMenu: some View {
-        Menu {
+        PortixMenuButton(
+            systemImage: scrollSymbol,
+            title: "自动跟随",
+            isActive: session.scrollState == .following,
+            help: scrollHelp
+        ) {
             Button {
                 session.followLatest()
             } label: {
@@ -272,23 +305,7 @@ struct TerminalWorkspaceView: View {
                     systemImage: session.scrollState == .paused ? "play.fill" : "pause.fill"
                 )
             }
-        } label: {
-            BCToolbarTextLabel(
-                systemImage: scrollSymbol,
-                title: "自动跟随",
-                isActive: session.scrollState == .following
-            )
-            .background(
-                isScrollMenuHovered ? BCColor.subtleHover : Color.clear,
-                in: RoundedRectangle(cornerRadius: BCRadius.control)
-            )
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .onHover { isScrollMenuHovered = $0 }
-        .help(scrollHelp)
-        .accessibilityLabel("自动跟随")
     }
 
     @ViewBuilder
@@ -296,42 +313,43 @@ struct TerminalWorkspaceView: View {
         switch session.scrollState {
         case .following:
             EmptyView()
+
         case .detached:
             Button {
                 session.followLatest()
             } label: {
                 Label("回到底部", systemImage: "arrow.down")
-                    .font(BCFont.caption)
-                    .foregroundStyle(BCColor.primaryText)
+                    .font(PortixTypography.caption)
+                    .foregroundStyle(PortixColors.textPrimary)
                     .padding(.horizontal, 10)
                     .frame(height: 28)
-                    .background(BCColor.control, in: Capsule())
+                    .background(PortixColors.surface, in: Capsule())
                     .overlay {
                         Capsule()
-                            .strokeBorder(BCColor.separator.opacity(0.65), lineWidth: 0.5)
+                            .strokeBorder(PortixColors.elevatedBorder, lineWidth: 1)
                     }
             }
             .buttonStyle(.plain)
             .help("回到最新输出并恢复自动跟随")
 
         case .paused:
-            HStack(spacing: BCSpace.x2) {
+            HStack(spacing: PortixSpacing.x2) {
                 Label("显示已暂停", systemImage: "pause.fill")
-                    .font(BCFont.caption)
-                    .foregroundStyle(.orange)
+                    .font(PortixTypography.caption)
+                    .foregroundStyle(PortixColors.warning)
                 Button("恢复显示") {
                     session.resumeScrollDisplay()
                 }
                 .buttonStyle(.plain)
-                .font(BCFont.caption.weight(.medium))
-                .foregroundStyle(Color.accentColor)
+                .font(PortixTypography.caption.weight(.medium))
+                .foregroundStyle(PortixColors.accentForeground)
             }
             .padding(.horizontal, 10)
             .frame(height: 28)
-            .background(BCColor.control, in: Capsule())
+            .background(PortixColors.surface, in: Capsule())
             .overlay {
                 Capsule()
-                    .strokeBorder(BCColor.separator.opacity(0.65), lineWidth: 0.5)
+                    .strokeBorder(PortixColors.elevatedBorder, lineWidth: 1)
             }
             .help("暂停只冻结显示位置；终端接收和日志仍继续。恢复后回到最新输出。")
         }
@@ -354,34 +372,43 @@ struct TerminalWorkspaceView: View {
     }
 
     private var findBar: some View {
-        HStack(spacing: BCSpace.x2) {
-            TextField("在当前终端内容中查找", text: $findText)
-                .textFieldStyle(.roundedBorder)
-                .controlSize(.small)
-                .onSubmit { find(backwards: false) }
+        HStack(spacing: PortixSpacing.x2) {
+            PortixSearchField(
+                text: $findText,
+                prompt: "在当前终端内容中查找"
+            ) {
+                find(backwards: false)
+            }
+            .frame(minWidth: 180, idealWidth: 260, maxWidth: 320)
 
-            BCIconButton(
+            PortixToolbarButton(
                 systemImage: "chevron.up",
+                title: nil,
                 help: "上一个"
             ) {
                 find(backwards: true)
             }
 
-            BCIconButton(
+            PortixToolbarButton(
                 systemImage: "chevron.down",
+                title: nil,
                 help: "下一个"
             ) {
                 find(backwards: false)
             }
 
             if !findStatus.isEmpty {
-                Text(findStatus)
-                    .font(BCFont.caption)
-                    .foregroundStyle(BCColor.secondaryText)
+                PortixStatusText(
+                    text: findStatus,
+                    tone: findStatus == "已找到" ? .success : .warning
+                )
             }
 
-            BCIconButton(
+            Spacer(minLength: 0)
+
+            PortixToolbarButton(
                 systemImage: "xmark",
+                title: nil,
                 help: "关闭查找"
             ) {
                 showsFind = false
@@ -389,9 +416,23 @@ struct TerminalWorkspaceView: View {
                 findStatus = ""
             }
         }
-        .padding(.horizontal, BCSpace.x3)
-        .frame(height: BCMetrics.tabBar)
-        .background(BCColor.control)
+        .padding(.horizontal, PortixSpacing.x3)
+        .frame(height: PortixMetrics.tabBarHeight)
+        .background(PortixColors.canvas)
+        .overlay(alignment: .bottom) {
+            PortixDivider()
+        }
+    }
+
+    private var closeConfirmationBinding: Binding<Bool> {
+        Binding(
+            get: { model.sessionPendingClose != nil },
+            set: { isPresented in
+                if !isPresented {
+                    model.cancelClosePendingTab()
+                }
+            }
+        )
     }
 
     private func toggleFind() {
@@ -411,80 +452,177 @@ struct TerminalWorkspaceView: View {
     }
 }
 
+private struct TerminalToolbarSessionInfo: View {
+    @ObservedObject var session: TerminalSession
+
+    var body: some View {
+        let presentation = TerminalSessionVisualState(state: session.transportState)
+        VStack(alignment: .trailing, spacing: 1) {
+            Text(session.title)
+                .font(PortixTypography.caption.weight(.medium))
+                .foregroundStyle(PortixColors.textPrimary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+
+            HStack(spacing: 4) {
+                Image(systemName: presentation.systemImage)
+                    .font(.system(size: presentation.iconSize, weight: .semibold))
+                Text(presentation.title)
+                    .font(PortixTypography.caption)
+            }
+            .foregroundStyle(presentation.color)
+        }
+        .frame(maxWidth: 112, alignment: .trailing)
+        .help(session.lastError ?? "\(session.title) · \(presentation.title)")
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(session.title)，\(presentation.title)")
+    }
+}
+
+private struct TerminalSessionVisualState {
+    let title: String
+    let systemImage: String
+    let iconSize: CGFloat
+    let color: Color
+
+    init(state: TerminalConnectionState) {
+        switch state {
+        case .disconnected:
+            title = "未连接"
+            systemImage = "circle.fill"
+            iconSize = 7
+            color = PortixColors.textSecondary
+        case .connecting:
+            title = "正在连接"
+            systemImage = "ellipsis.circle.fill"
+            iconSize = 12
+            color = PortixColors.warning
+        case .connected:
+            title = "已连接"
+            systemImage = "checkmark.circle.fill"
+            iconSize = 12
+            color = PortixColors.success
+        case .disconnecting:
+            title = "正在断开"
+            systemImage = "arrow.triangle.2.circlepath"
+            iconSize = 11
+            color = PortixColors.warning
+        case .failed:
+            title = "连接失败"
+            systemImage = "exclamationmark.triangle.fill"
+            iconSize = 11
+            color = PortixColors.errorForeground
+        }
+    }
+}
+
 private struct TerminalTabChip: View {
     @ObservedObject var session: TerminalSession
     let isActive: Bool
     let select: () -> Void
     let close: () -> Void
+
     @State private var isHovered = false
     @State private var isCloseHovered = false
 
     var body: some View {
+        let presentation = TerminalSessionVisualState(state: session.transportState)
+
         HStack(spacing: 6) {
             Button(action: select) {
                 HStack(spacing: 6) {
-                    Image(systemName: session.connectionState.symbolName)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(stateColor)
+                    Image(systemName: presentation.systemImage)
+                        .font(.system(size: presentation.iconSize, weight: .semibold))
+                        .symbolRenderingMode(.monochrome)
+                        .foregroundStyle(presentation.color)
+
                     Text(session.title)
-                        .font(.system(size: 12, weight: isActive ? .semibold : .regular))
-                        .foregroundStyle(BCColor.primaryText)
+                        .font(
+                            .system(
+                                size: 12,
+                                weight: isActive ? .medium : .regular
+                            )
+                        )
+                        .foregroundStyle(
+                            isActive ? PortixColors.textPrimary : PortixColors.textSecondary
+                        )
                         .lineLimit(1)
-                        .frame(maxWidth: 124, alignment: .leading)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: 150, alignment: .leading)
+
                     if session.logger.isLogging {
                         Circle()
-                            .fill(session.logger.isPaused ? Color.orange : Color.red)
+                            .fill(session.logger.isPaused ? PortixColors.warning : PortixColors.error)
                             .frame(width: 6, height: 6)
+                            .accessibilityLabel(
+                                session.logger.isPaused ? "日志已暂停" : "正在记录日志"
+                            )
                     }
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .help("\(session.title) · \(presentation.title)")
+            .accessibilityLabel("\(session.title)，\(presentation.title)")
 
             Button(action: close) {
                 Image(systemName: "xmark")
                     .font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(
-                        isCloseHovered ? BCColor.primaryText : BCColor.secondaryText
+                        isCloseHovered
+                            ? PortixColors.textPrimary
+                            : PortixColors.textSecondary
                     )
                     .frame(width: 16, height: 16)
                     .background(
-                        isCloseHovered ? BCColor.subtleHover : Color.clear,
-                        in: RoundedRectangle(cornerRadius: BCRadius.tag)
+                        isCloseHovered
+                            ? PortixColors.textPrimary.opacity(0.08)
+                            : Color.clear,
+                        in: RoundedRectangle(
+                            cornerRadius: PortixRadius.badge,
+                            style: .continuous
+                        )
                     )
             }
             .buttonStyle(.plain)
-            .opacity(isActive || isHovered || isCloseHovered ? 1 : 0.4)
+            .opacity(isActive || isHovered || isCloseHovered ? 1 : 0)
             .onHover { isCloseHovered = $0 }
             .help("关闭会话")
+            .accessibilityLabel("关闭 \(session.title)")
         }
-        .padding(.horizontal, 10)
-        .frame(height: 28)
-        .background(
-            (isActive || isHovered) ? BCColor.primaryText.opacity(isActive ? 0.08 : 0.045) : Color.clear,
-            in: RoundedRectangle(cornerRadius: BCRadius.control)
-        )
-        .overlay(alignment: .bottom) {
-            if isActive {
-                Capsule()
-                    .fill(Color.accentColor)
-                    .frame(height: 2)
-                    .padding(.horizontal, 8)
-            }
+        .padding(.leading, PortixSpacing.x3)
+        .padding(.trailing, PortixSpacing.x2)
+        .frame(height: isActive ? 31 : 30)
+        .background {
+            tabShape
+                .fill(tabBackground)
         }
-        .contentShape(Rectangle())
+        .contentShape(tabShape)
         .onHover { isHovered = $0 }
         .contextMenu {
-            Button("关闭标签页") { close() }
+            Button("关闭标签页") {
+                close()
+            }
         }
     }
 
-    private var stateColor: Color {
-        switch session.connectionState {
-        case .connected: return .green
-        case .failed: return .red
-        case .resolvingSDP, .openingRFCOMM: return .orange
-        default: return BCColor.secondaryText
+    private var tabShape: UnevenRoundedRectangle {
+        UnevenRoundedRectangle(
+            topLeadingRadius: PortixRadius.control,
+            bottomLeadingRadius: 0,
+            bottomTrailingRadius: 0,
+            topTrailingRadius: PortixRadius.control,
+            style: .continuous
+        )
+    }
+
+    private var tabBackground: Color {
+        if isActive {
+            return PortixColors.canvas
         }
+        if isHovered {
+            return PortixColors.textPrimary.opacity(0.045)
+        }
+        return .clear
     }
 }
