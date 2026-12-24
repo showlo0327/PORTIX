@@ -1,5 +1,47 @@
 # 更新日志
 
+## [2.0] - 2026-12-24
+
+PORTIX v2.0 是全局 UI、本地终端与安全设置能力完善后的正式版本。
+
+### New Features
+
+- 新增 Local Shell Terminal：默认创建本地终端，使用原生 PTY 与当前用户登录 Shell。
+- 支持真实命令、交互式输入、UTF-8、ANSI、Ctrl+C／Ctrl+D／Ctrl+Z、PTY resize、退出状态和重新启动。
+- 设置中支持修改 Vault 主密码，只重新包装 DEK，不重写已有 SSH 凭据密文。
+- 新增“新建本地终端”入口和统一设备连接信息弹窗。
+
+### Dashboard / Improvements
+
+- 完成主窗口外壳、设备侧栏、终端工作区、日志、设置、表单与弹窗的 PORTIX 视觉统一。
+- “常用设备”统一展示收藏的蓝牙、SSH 和 Telnet 占位设备。
+- 支持 Light／Dark／System 主题、完整 ANSI 16／256／RGB、状态栏光标与画布信息。
+- 完成统一搜索、分组、收藏、备注、设备排序及日志历史体验。
+
+### Bug Fixes
+
+- 修复 SSH 回车双换行、终端画布复制粘贴响应和通知弹窗暴露底层 NIO 文本。
+- 修复本地 Shell 空提示符按 Enter 不换行、光标行号与提示符显示不一致。
+- 修复错误弹窗、删除确认、分组下拉、日志空状态和局部默认蓝色控件。
+- 修复本地 Shell 在 App Sandbox 中的 pgrp 警告与重复回显。
+
+### Performance / Internal Improvements
+
+- 本地 Shell 与 SSH 复用统一 `TerminalTransport`、`TerminalSession` 与单个 `NSTextView`。
+- 新增真实 PTY、Ctrl 信号、resize、进程回收、ANSI 属性和主密码原子更新测试。
+- 保持 App Sandbox、Hardened Runtime、现有 Entitlements 与数据库 schema v4。
+
+### Security
+
+- 发布构建继续使用 Ad-hoc 签名与 Hardened Runtime，未使用 Developer ID 签名或 Apple 公证。
+- 本地 Shell 继承 App Sandbox，不绕过文件、网络或进程安全边界。
+
+### Known Limitations
+
+- Telnet、SSH 公钥认证、配置导入导出尚未实现。
+- 发布包仅支持 macOS 14+ Apple Silicon ARM64。
+- 其他 Mac 首次打开 Ad-hoc 包时可能触发 Gatekeeper 提示。
+
 ## [1.5.0] - 2026-12-24
 
 这是 PORTIX 从蓝牙 Console 工具升级为蓝牙与 SSH 一体化网络终端的重要版本。
@@ -53,4 +95,5 @@
 - 配置和加密凭据导入导出、主密码修改尚未实现。
 - 自动化测试不能替代真实蓝牙适配器、真实交换机和真实 SSH 服务器的兼容性验证。
 
+[2.0]: https://github.com/showlo0327/PORTIX/releases/tag/v2.0
 [1.5.0]: https://github.com/showlo0327/PORTIX/releases/tag/v1.5
