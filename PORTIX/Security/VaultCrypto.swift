@@ -78,6 +78,25 @@ enum VaultCrypto {
         return SymmetricKey(data: bytes)
     }
 
+    static func keysAreEqual(
+        _ lhs: SymmetricKey,
+        _ rhs: SymmetricKey
+    ) -> Bool {
+        var left = lhs.withUnsafeBytes { Data($0) }
+        var right = rhs.withUnsafeBytes { Data($0) }
+        defer {
+            left.resetBytes(in: 0..<left.count)
+            right.resetBytes(in: 0..<right.count)
+        }
+        guard left.count == right.count else { return false }
+
+        var difference: UInt8 = 0
+        for index in left.indices {
+            difference |= left[index] ^ right[index]
+        }
+        return difference == 0
+    }
+
     static func deriveKEK(
         masterPassword: String,
         salt: Data,

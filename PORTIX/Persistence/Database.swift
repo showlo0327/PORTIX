@@ -1286,6 +1286,78 @@ final class Database {
         }
     }
 
+    /// Replaces only the password-derived wrapping of the existing DEK.
+    /// The compare-and-swap predicate and update execute in one immediate
+    /// transaction, so a failed or stale write leaves the previous wrapping
+    /// and all SSH credential ciphertext untouched.
+    func replaceVaultKeyWrap(
+        _ replacement: VaultMetadataRecord,
+        expected: VaultMetadataRecord
+    ) throws {
+        try validateVaultMetadata(replacement)
+        try validateVaultMetadata(expected)
+        guard replacement.id == expected.id,
+              replacement.formatVersion == expected.formatVersion,
+              replacement.kdfAlgorithm == expected.kdfAlgorithm,
+              replacement.kdfIterations == expected.kdfIterations,
+              replacement.keyVersion == expected.keyVersion,
+              replacement.createdAt == expected.createdAt else {
+            throw DatabaseError.validation("密码库密钥更新参数不一致")
+        }
+
+        try withExclusiveTransaction(operation: "更新密码库主密钥包装") { handle in
+            let statement = try prepareSQL(
+                """
+                UPDATE app_vault_metadata SET
+                    format_version = ?, kdf_algorithm = ?, kdf_iterations = ?,
+                    salt = ?, key_version = ?, wrapped_key_nonce = ?,
+                    wrapped_key_ciphertext = ?, wrapped_key_tag = ?, updated_at = ?
+                WHERE id = ?
+                  AND format_version = ? AND kdf_algorithm = ?
+                  AND kdf_iterations = ? AND salt = ? AND key_version = ?
+                  AND wrapped_key_nonce = ? AND wrapped_key_ciphertext = ?
+                  AND wrapped_key_tag = ?;
+                """,
+                on: handle
+            )
+            defer { sqlite3_finalize(statement) }
+
+            sqlite3_bind_int64(statement, 1, Int64(replacement.formatVersion))
+            bind(replacement.kdfAlgorithm, to: 2, in: statement)
+            sqlite3_bind_int64(statement, 3, Int64(replacement.kdfIterations))
+            bind(replacement.salt, to: 4, in: statement)
+            sqlite3_bind_int64(statement, 5, Int64(replacement.keyVersion))
+            bind(replacement.wrappedKeyNonce, to: 6, in: statement)
+            bind(replacement.wrappedKeyCiphertext, to: 7, in: statement)
+            bind(replacement.wrappedKeyTag, to: 8, in: statement)
+            sqlite3_bind_double(
+                statement,
+                9,
+                replacement.updatedAt.timeIntervalSince1970
+            )
+            sqlite3_bind_int64(statement, 10, Int64(expected.id))
+            sqlite3_bind_int64(statement, 11, Int64(expected.formatVersion))
+            bind(expected.kdfAlgorithm, to: 12, in: statement)
+            sqlite3_bind_int64(statement, 13, Int64(expected.kdfIterations))
+            bind(expected.salt, to: 14, in: statement)
+            sqlite3_bind_int64(statement, 15, Int64(expected.keyVersion))
+            bind(expected.wrappedKeyNonce, to: 16, in: statement)
+            bind(expected.wrappedKeyCiphertext, to: 17, in: statement)
+            bind(expected.wrappedKeyTag, to: 18, in: statement)
+
+            try check(
+                sqlite3_step(statement),
+                on: handle,
+                operation: "更新密码库主密钥包装"
+            )
+            guard sqlite3_changes(handle) == 1 else {
+                throw DatabaseError.validation(
+                    "密码库密钥信息已发生变化，请重新尝试。"
+                )
+            }
+        }
+    }
+
     func saveSSHCredential(_ credential: SSHCredentialRecord) throws {
         try validateSSHCredential(credential)
         try withLock {

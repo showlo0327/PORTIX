@@ -264,6 +264,136 @@ final class VaultSession: ObservableObject {
         }
     }
 
+    /// Re-wraps the existing DEK under a KEK derived from the new master
+    /// password. SSH credential ciphertext and its AAD context stay unchanged.
+    @discardableResult
+    func changeMasterPassword(
+        currentPassword: String,
+        newPassword: String,
+        confirmation: String
+    ) -> Bool {
+        errorMessage = nil
+        guard state == .unlocked,
+              let activeDEK = dek,
+              let activeFormatVersion,
+              let activeKeyVersion else {
+            errorMessage = "密码库尚未解锁，无法修改主密码。"
+            return false
+        }
+        guard !currentPassword.isEmpty else {
+            errorMessage = "请输入当前主密码。"
+            return false
+        }
+        guard !newPassword.isEmpty else {
+            errorMessage = "请输入新主密码。"
+            return false
+        }
+        guard newPassword.count >= Self.minimumMasterPasswordLength else {
+            errorMessage = "新主密码至少需要 \(Self.minimumMasterPasswordLength) 个字符。"
+            return false
+        }
+        guard newPassword == confirmation else {
+            errorMessage = "两次输入的新主密码不一致。"
+            return false
+        }
+        guard newPassword != currentPassword else {
+            errorMessage = "新主密码不能与当前主密码相同。"
+            return false
+        }
+
+        let metadata: VaultMetadataRecord
+        do {
+            guard let loaded = try database.loadVaultMetadata() else {
+                errorMessage = "密码库元数据不存在，无法修改主密码。"
+                return false
+            }
+            metadata = loaded
+        } catch {
+            errorMessage = "无法读取密码库元数据，主密码未修改。"
+            return false
+        }
+        guard metadata.formatVersion == activeFormatVersion,
+              metadata.kdfAlgorithm == VaultCrypto.pbkdf2HMACSHA256,
+              metadata.keyVersion == activeKeyVersion,
+              metadata.formatVersion == VaultCrypto.currentFormatVersion else {
+            errorMessage = "密码库元数据与当前会话不一致，主密码未修改。"
+            return false
+        }
+
+        let currentContext = VaultKeyWrapContext(
+            formatVersion: metadata.formatVersion,
+            kdfAlgorithm: metadata.kdfAlgorithm,
+            kdfIterations: metadata.kdfIterations,
+            salt: metadata.salt,
+            keyVersion: metadata.keyVersion
+        )
+        let verifiedDEK: SymmetricKey
+        do {
+            try VaultCrypto.validateKDFParameters(
+                salt: metadata.salt,
+                iterations: metadata.kdfIterations
+            )
+            let currentKEK = try VaultCrypto.deriveKEK(
+                masterPassword: currentPassword,
+                salt: metadata.salt,
+                iterations: metadata.kdfIterations
+            )
+            verifiedDEK = try VaultCrypto.unwrapDEK(
+                from: VaultSealedBox(
+                    nonce: metadata.wrappedKeyNonce,
+                    ciphertext: metadata.wrappedKeyCiphertext,
+                    tag: metadata.wrappedKeyTag
+                ),
+                usingKEK: currentKEK,
+                context: currentContext
+            )
+        } catch {
+            errorMessage = "当前主密码不正确。"
+            return false
+        }
+        guard VaultCrypto.keysAreEqual(verifiedDEK, activeDEK) else {
+            errorMessage = "当前主密码不正确。"
+            return false
+        }
+
+        do {
+            let newSalt = try VaultCrypto.generateSalt()
+            let newKEK = try VaultCrypto.deriveKEK(
+                masterPassword: newPassword,
+                salt: newSalt,
+                iterations: metadata.kdfIterations
+            )
+            let newContext = VaultKeyWrapContext(
+                formatVersion: metadata.formatVersion,
+                kdfAlgorithm: metadata.kdfAlgorithm,
+                kdfIterations: metadata.kdfIterations,
+                salt: newSalt,
+                keyVersion: metadata.keyVersion
+            )
+            let rewrappedKey = try VaultCrypto.wrapDEK(
+                activeDEK,
+                usingKEK: newKEK,
+                context: newContext
+            )
+            var updatedMetadata = metadata
+            updatedMetadata.salt = newSalt
+            updatedMetadata.wrappedKeyNonce = rewrappedKey.nonce
+            updatedMetadata.wrappedKeyCiphertext = rewrappedKey.ciphertext
+            updatedMetadata.wrappedKeyTag = rewrappedKey.tag
+            updatedMetadata.updatedAt = Date()
+
+            try database.replaceVaultKeyWrap(
+                updatedMetadata,
+                expected: metadata
+            )
+            errorMessage = nil
+            return true
+        } catch {
+            errorMessage = "无法修改主密码，密码库仍保持原状，请稍后重试。"
+            return false
+        }
+    }
+
     func lock() {
         dek = nil
         activeFormatVersion = nil

@@ -15,6 +15,7 @@ struct PORTIXSmokeTests {
 
         try testVaultCrypto()
         try await testVaultSessionLifecycle(root: root)
+        try testVaultMasterPasswordChange(root: root)
         try testVaultCredentialManagement(root: root)
         try testDatabase(root: root)
         try testDatabaseMigrationInfrastructure(root: root)
@@ -1367,6 +1368,8 @@ struct PORTIXSmokeTests {
 
         let dek = try VaultCrypto.generateDEK()
         let secondDEK = try VaultCrypto.generateDEK()
+        precondition(VaultCrypto.keysAreEqual(dek, dek))
+        precondition(!VaultCrypto.keysAreEqual(dek, secondDEK))
         precondition(keyData(dek).count == 32)
         precondition(keyData(dek) != keyData(secondDEK))
 
@@ -1695,6 +1698,238 @@ struct PORTIXSmokeTests {
         precondition(nextLaunch.isUnlocked)
 
         try await testVaultSessionErrorPaths(root: root)
+    }
+
+    @MainActor
+    private static func testVaultMasterPasswordChange(root: URL) throws {
+        let url = root.appendingPathComponent("vault-password-change.sqlite3")
+        let database = try Database(fileURL: url)
+        let session = VaultSession(database: database)
+        session.prepare()
+
+        let oldPassword = "Portix-old-master-2026!"
+        let newPassword = "Portix-new-master-2026!"
+        precondition(session.createVault(
+            masterPassword: oldPassword,
+            confirmation: oldPassword
+        ))
+
+        let host = try database.addSSHHost(
+            name: "密码轮换测试主机",
+            host: "rotation.example.com",
+            username: "ops"
+        )
+        let credentialPassword = "SSH-secret-保持不变-2026"
+        try session.saveSSHCredential(
+            password: credentialPassword,
+            for: host.id
+        )
+        let credentialBefore = try XCTUnwrap(
+            database.loadSSHCredential(sshHostID: host.id)
+        )
+        let metadataBefore = try XCTUnwrap(database.loadVaultMetadata())
+
+        precondition(!session.changeMasterPassword(
+            currentPassword: "wrong-current-password",
+            newPassword: newPassword,
+            confirmation: newPassword
+        ))
+        precondition(session.isUnlocked)
+        precondition(session.errorMessage?.contains("当前主密码不正确") == true)
+        let metadataAfterWrongCurrent = try database.loadVaultMetadata()
+        precondition(metadataAfterWrongCurrent == metadataBefore)
+
+        precondition(!session.changeMasterPassword(
+            currentPassword: "",
+            newPassword: newPassword,
+            confirmation: newPassword
+        ))
+        precondition(session.errorMessage?.contains("当前主密码") == true)
+
+        precondition(!session.changeMasterPassword(
+            currentPassword: oldPassword,
+            newPassword: "",
+            confirmation: ""
+        ))
+        precondition(session.errorMessage?.contains("新主密码") == true)
+
+        precondition(!session.changeMasterPassword(
+            currentPassword: oldPassword,
+            newPassword: "short",
+            confirmation: "short"
+        ))
+        precondition(
+            session.errorMessage?.contains("\(VaultSession.minimumMasterPasswordLength)")
+                == true
+        )
+
+        precondition(!session.changeMasterPassword(
+            currentPassword: oldPassword,
+            newPassword: newPassword,
+            confirmation: newPassword + "-different"
+        ))
+        precondition(session.errorMessage?.contains("不一致") == true)
+
+        precondition(!session.changeMasterPassword(
+            currentPassword: oldPassword,
+            newPassword: oldPassword,
+            confirmation: oldPassword
+        ))
+        precondition(session.errorMessage?.contains("不能与当前主密码相同") == true)
+        let metadataAfterRejectedInputs = try database.loadVaultMetadata()
+        precondition(
+            metadataAfterRejectedInputs == metadataBefore,
+            "校验失败不得改动密码库元数据"
+        )
+        let credentialAfterRejectedInputs = try session.decryptSSHCredential(
+            for: host.id
+        )
+        precondition(
+            credentialAfterRejectedInputs == credentialPassword
+        )
+
+        precondition(session.changeMasterPassword(
+            currentPassword: oldPassword,
+            newPassword: newPassword,
+            confirmation: newPassword
+        ))
+        precondition(session.isUnlocked)
+        precondition(session.errorMessage == nil)
+
+        let metadataAfter = try XCTUnwrap(database.loadVaultMetadata())
+        precondition(metadataAfter.id == metadataBefore.id)
+        precondition(metadataAfter.formatVersion == metadataBefore.formatVersion)
+        precondition(metadataAfter.kdfAlgorithm == metadataBefore.kdfAlgorithm)
+        precondition(metadataAfter.kdfIterations == metadataBefore.kdfIterations)
+        precondition(metadataAfter.keyVersion == metadataBefore.keyVersion)
+        precondition(metadataAfter.createdAt == metadataBefore.createdAt)
+        precondition(metadataAfter.salt != metadataBefore.salt)
+        precondition(metadataAfter.wrappedKeyNonce != metadataBefore.wrappedKeyNonce)
+        precondition(
+            metadataAfter.wrappedKeyCiphertext != metadataBefore.wrappedKeyCiphertext
+        )
+        precondition(metadataAfter.wrappedKeyTag != metadataBefore.wrappedKeyTag)
+        precondition(metadataAfter.updatedAt >= metadataBefore.updatedAt)
+
+        do {
+            try database.replaceVaultKeyWrap(
+                metadataAfter,
+                expected: metadataBefore
+            )
+            preconditionFailure("过期的旧密钥包装条件不得覆盖已更新的元数据")
+        } catch let error as DatabaseError {
+            guard case .validation = error else {
+                preconditionFailure("过期包装应由 compare-and-swap 校验拒绝：\(error)")
+            }
+        }
+        let metadataAfterStaleWrite = try XCTUnwrap(
+            database.loadVaultMetadata()
+        )
+        precondition(metadataAfterStaleWrite == metadataAfter)
+
+        let credentialAfter = try XCTUnwrap(
+            database.loadSSHCredential(sshHostID: host.id)
+        )
+        precondition(
+            credentialAfter == credentialBefore,
+            "重新包装 DEK 不得修改任何 SSH 凭据密文记录"
+        )
+        let decryptedAfterChange = try session.decryptSSHCredential(for: host.id)
+        precondition(
+            decryptedAfterChange == credentialPassword,
+            "修改主密码后当前会话必须仍能解密原有 SSH 密码"
+        )
+        let databaseBytes = try Data(contentsOf: url)
+        precondition(
+            databaseBytes.range(of: Data(newPassword.utf8)) == nil,
+            "数据库不得保存新主密码明文"
+        )
+
+        session.lock()
+        precondition(!session.unlock(masterPassword: oldPassword))
+        precondition(!session.isUnlocked)
+        precondition(session.unlock(masterPassword: newPassword))
+        let decryptedWithNewPassword = try session.decryptSSHCredential(
+            for: host.id
+        )
+        precondition(
+            decryptedWithNewPassword == credentialPassword,
+            "新主密码必须能够解锁并解密原有 SSH 凭据"
+        )
+
+        let nextLaunch = VaultSession(database: database)
+        nextLaunch.prepare()
+        precondition(!nextLaunch.unlock(masterPassword: oldPassword))
+        precondition(nextLaunch.unlock(masterPassword: newPassword))
+        let decryptedAfterRelaunch = try nextLaunch.decryptSSHCredential(
+            for: host.id
+        )
+        precondition(
+            decryptedAfterRelaunch == credentialPassword
+        )
+
+        let atomicURL = root.appendingPathComponent("vault-password-rotation-atomic.sqlite3")
+        let atomicDatabase = try Database(fileURL: atomicURL)
+        let atomicSession = VaultSession(database: atomicDatabase)
+        atomicSession.prepare()
+        let originalPassword = "Atomic-original-master-2026!"
+        let rejectedPassword = "Atomic-rejected-master-2026!"
+        precondition(atomicSession.createVault(
+            masterPassword: originalPassword,
+            confirmation: originalPassword
+        ))
+        let atomicHost = try atomicDatabase.addSSHHost(
+            name: "原子性测试主机",
+            host: "atomic.example.com",
+            username: "ops"
+        )
+        try atomicSession.saveSSHCredential(
+            password: "atomic-credential-secret",
+            for: atomicHost.id
+        )
+        let atomicMetadataBefore = try XCTUnwrap(
+            atomicDatabase.loadVaultMetadata()
+        )
+        try executeRawSQL(
+            url: atomicURL,
+            sql: """
+            CREATE TRIGGER reject_vault_key_rewrap
+            BEFORE UPDATE ON app_vault_metadata
+            BEGIN
+                SELECT RAISE(ABORT, 'forced key wrap failure');
+            END;
+            """
+        )
+
+        precondition(!atomicSession.changeMasterPassword(
+            currentPassword: originalPassword,
+            newPassword: rejectedPassword,
+            confirmation: rejectedPassword
+        ))
+        precondition(atomicSession.isUnlocked)
+        precondition(atomicSession.errorMessage?.contains("保持原状") == true)
+        let atomicMetadataAfterFailure = try atomicDatabase.loadVaultMetadata()
+        precondition(
+            atomicMetadataAfterFailure == atomicMetadataBefore,
+            "数据库更新失败后必须回滚到原始密钥包装"
+        )
+        let decryptedAfterAtomicFailure = try atomicSession.decryptSSHCredential(
+            for: atomicHost.id
+        )
+        precondition(
+            decryptedAfterAtomicFailure == "atomic-credential-secret"
+        )
+
+        let atomicNextLaunch = VaultSession(database: atomicDatabase)
+        atomicNextLaunch.prepare()
+        precondition(!atomicNextLaunch.unlock(masterPassword: rejectedPassword))
+        precondition(atomicNextLaunch.unlock(masterPassword: originalPassword))
+        let decryptedAfterAtomicRelaunch = try atomicNextLaunch.decryptSSHCredential(
+            for: atomicHost.id
+        )
+        precondition(
+            decryptedAfterAtomicRelaunch == "atomic-credential-secret"
+        )
     }
 
     @MainActor
